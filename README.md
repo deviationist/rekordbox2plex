@@ -134,7 +134,7 @@ cp .env.example .env
 | `PLEX_SQLITE_BIN` | string | `/usr/lib/plexmediaserver/Plex SQLite` | (`dates` only) Path to that binary inside the image. |
 | `REKORDBOX_ADDED_AT_FIELD` | string | `created_at` | (`dates` only) `djmdContent` column used as the source date. |
 | `REKORDBOX_TZ` | string | host local | (`dates` only) Timezone for interpreting *naive* Rekordbox timestamps. Ignored for offset-aware ones like `created_at`. |
-| `PLEX_MEDIA_PATH_MAP` | string | – | (`aiff-titles`; `lossless-tags --refresh-plex`) **Required for `aiff-titles`.** Comma-separated `container=host` path-prefix pairs mapping Plex's stored file paths to host paths so the audio files can be opened (e.g. `/data/music=/tank/music`). Longest prefix wins. |
+| `PLEX_MEDIA_PATH_MAP` | string | – | (`aiff-titles`; `lossless-tags --refresh-plex`) **Required for `aiff-titles`.** Comma-separated `container=host` path-prefix pairs mapping Plex's stored file paths to host paths so the audio files can be opened (e.g. `/data/music=/srv/music`). Longest prefix wins. |
 | `AIFF_BACKUP_DIR` | string | `./aiff-title-backups` | (`aiff-titles` only) Where originals are backed up before `--write` edits them. |
 | `MUSIC_ROOT` | string | – | (`lossless-tags`, `rb-dates`) Filesystem root walked for lossy/lossless pairs (or pass `--root`). |
 | `TAG_BACKUP_DIR` | string | `./lossless-tag-backups` | (`lossless-tags` only) Where lossless originals are backed up before `--write` overwrites their ID3. |
@@ -175,9 +175,9 @@ poetry run rekordbox2plex dates --write       # apply it (Plex must be stopped; 
 poetry run rekordbox2plex parity              # audit metadata parity (read-only)
 poetry run rekordbox2plex aiff-titles --dry-run   # preview AIFF NAME-chunk title fixes (read-only)
 poetry run rekordbox2plex aiff-titles --write     # repair them (file edits; see below)
-poetry run rekordbox2plex lossless-tags --root /tank/music --dry-run  # preview lossy→lossless tag copies (read-only)
-poetry run rekordbox2plex lossless-tags --root /tank/music --write    # copy the tags onto the lossless files (see below)
-poetry run rekordbox2plex rb-dates snapshot --root /tank/music        # capture Rekordbox "Date Added" before a swap (read-only)
+poetry run rekordbox2plex lossless-tags --root /srv/music --dry-run  # preview lossy→lossless tag copies (read-only)
+poetry run rekordbox2plex lossless-tags --root /srv/music --write    # copy the tags onto the lossless files (see below)
+poetry run rekordbox2plex rb-dates snapshot --root /srv/music        # capture Rekordbox "Date Added" before a swap (read-only)
 poetry run rekordbox2plex rb-dates apply --dry-run                    # preview restoring those dates (read-only)
 poetry run rekordbox2plex artist-images --dry-run # preview artist posters to set (read-only)
 poetry run rekordbox2plex artist-images --write   # upload them to Plex (see below)
@@ -295,7 +295,7 @@ AIFF (and its compressed superset AIFF-C, `.aiff`/`.aif` files with a `FORM` typ
 
 `rekordbox2plex aiff-titles` repairs this. It enumerates the Plex library's AIFF/AIFF-C tracks (read-only, from `PLEX_DB_PATH`), opens each file on disk, and where the `NAME` chunk differs from ID3 `TIT2` it shows a **diff table** of what Plex shows vs. the correct ID3 title. **Read-only by default** — it only writes with `--write`, behind a typed `WRITE-TITLES` confirmation, and backs up every original first. The audio (`SSND`) and the ID3 chunk are left byte-for-byte untouched (verified per file). Both `FORM` types (`AIFF` and `AIFF-C`) are handled.
 
-Because Plex stores *container* file paths (e.g. `/data/music/...`) but the tool must open the files on the **host**, set `PLEX_MEDIA_PATH_MAP` to one or more `container=host` prefix pairs (e.g. `PLEX_MEDIA_PATH_MAP="/data/music=/tank/music"`).
+Because Plex stores *container* file paths (e.g. `/data/music/...`) but the tool must open the files on the **host**, set `PLEX_MEDIA_PATH_MAP` to one or more `container=host` prefix pairs (e.g. `PLEX_MEDIA_PATH_MAP="/data/music=/srv/music"`).
 
 ```bash
 poetry run rekordbox2plex aiff-titles --dry-run            # inspect the NAME → ID3 diff table (read-only)
@@ -327,11 +327,11 @@ It walks `MUSIC_ROOT` (or `--root`) on disk — no Plex or Rekordbox lookup need
 Only **AIFF/AIFF-C** lossless targets are supported (they carry ID3 like MP3 does); FLAC (Vorbis comments) and WAV are skipped. Ambiguous pairings (a lossy file with **more than one** lossless sibling), untagged lossy sources, and zero-byte/broken files are skipped and reported, never silently mangled — and the lossy file is **only** deleted once every step of its copy succeeded.
 
 ```bash
-poetry run rekordbox2plex lossless-tags --root /tank/music --dry-run        # preview tags that would transfer
-poetry run rekordbox2plex lossless-tags --root /tank/music --show both      # also list files not yet upgraded
-poetry run rekordbox2plex lossless-tags --root /tank/music --write          # copy tags (backs up lossless originals)
-poetry run rekordbox2plex lossless-tags --root /tank/music --write --delete-lossy   # …and remove the lossy source on success
-poetry run rekordbox2plex lossless-tags --root /tank/music --write --refresh-plex   # …and trigger a partial Plex scan
+poetry run rekordbox2plex lossless-tags --root /srv/music --dry-run        # preview tags that would transfer
+poetry run rekordbox2plex lossless-tags --root /srv/music --show both      # also list files not yet upgraded
+poetry run rekordbox2plex lossless-tags --root /srv/music --write          # copy tags (backs up lossless originals)
+poetry run rekordbox2plex lossless-tags --root /srv/music --write --delete-lossy   # …and remove the lossy source on success
+poetry run rekordbox2plex lossless-tags --root /srv/music --write --refresh-plex   # …and trigger a partial Plex scan
 ```
 
 Use `--show unmatched` (or `both`) to list the lossy files that **don't** yet have a lossless replacement — i.e. your remaining upgrade backlog. `--refresh-plex` queues a partial Plex scan of the affected folders so Plex ingests the new file and drops the deleted one (it needs `PLEX_MEDIA_PATH_MAP` to map host directories back to Plex paths).
@@ -364,8 +364,8 @@ When you replace a lossy file with a lossless one, Rekordbox can't just re-analy
 Before deleting the lossy file, capture its Rekordbox date:
 
 ```bash
-poetry run rekordbox2plex rb-dates snapshot --root /tank/music            # save to the sidecar
-poetry run rekordbox2plex rb-dates snapshot --root /tank/music --dry-run  # preview only
+poetry run rekordbox2plex rb-dates snapshot --root /srv/music            # save to the sidecar
+poetry run rekordbox2plex rb-dates snapshot --root /srv/music --dry-run  # preview only
 ```
 
 This walks the root, pairs each lossy file with its same-named lossless sibling (same logic as `lossless-tags`), resolves the **lossy** file to its Rekordbox row, and stores its raw `created_at` in a sidecar JSON keyed by the **lossless** file's path (`./rb-date-snapshots.json`, or `RB_DATE_SNAPSHOT_PATH`/`--snapshot-file`). The raw string is stored verbatim so it restores byte-for-byte.
