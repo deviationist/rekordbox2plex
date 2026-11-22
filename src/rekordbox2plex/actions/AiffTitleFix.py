@@ -55,7 +55,7 @@ class AiffTitleFix(ActionBase):
         if not self.path_map:
             logger.error(
                 "[red]PLEX_MEDIA_PATH_MAP is not set — it's required to locate the "
-                "audio files on disk (e.g. PLEX_MEDIA_PATH_MAP=/data/music=/tank/music)."
+                "audio files on disk (e.g. PLEX_MEDIA_PATH_MAP=/data/music=/srv/music)."
             )
             return
         if should_write():

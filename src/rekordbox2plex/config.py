@@ -447,8 +447,8 @@ def get_plex_container_name() -> str:
 def get_plex_media_path_map() -> Optional[str]:
     """Comma-separated ``container=host`` path-prefix pairs that map Plex's
     stored file paths (e.g. ``/data/music``) to host filesystem paths (e.g.
-    ``/tank/music``), so `aiff-titles` can open the audio files on disk. Longest
-    matching prefix wins. Example: ``/data/music=/tank/music``."""
+    ``/srv/music``), so `aiff-titles` can open the audio files on disk. Longest
+    matching prefix wins. Example: ``/data/music=/srv/music``."""
     return os.getenv("PLEX_MEDIA_PATH_MAP")
 
 

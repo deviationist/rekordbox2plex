@@ -2,12 +2,12 @@
 
 Plex stores each media part's path as the container sees it (e.g.
 ``/data/music/main/x.aiff``). To open that file from the host where this tool
-runs (e.g. xavi, where the bind mounts it at ``/tank/music/main/x.aiff``) we
+runs (e.g. a host where a bind mount puts it at ``/srv/music/main/x.aiff``) we
 need a prefix map. The existing ``folderMappings.json`` is Plex→Rekordbox only;
 this is the separate Plex→host mapping the ``aiff-titles`` command needs.
 
 Config: ``PLEX_MEDIA_PATH_MAP`` = comma-separated ``container=host`` pairs,
-e.g. ``/data/music=/tank/music``. Longest container prefix wins.
+e.g. ``/data/music=/srv/music``. Longest container prefix wins.
 """
 
 from typing import List, Optional, Tuple
@@ -30,7 +30,7 @@ def parse_media_path_map(raw: Optional[str]) -> PathMap:
         if "=" not in item:
             raise ValueError(
                 f"Invalid PLEX_MEDIA_PATH_MAP entry {item!r} "
-                f"(expected 'container=host', e.g. '/data/music=/tank/music')"
+                f"(expected 'container=host', e.g. '/data/music=/srv/music')"
             )
         container, host = item.split("=", 1)
         pairs.append((container.strip().rstrip("/"), host.strip().rstrip("/")))

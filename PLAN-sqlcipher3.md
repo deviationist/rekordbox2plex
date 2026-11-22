@@ -1,13 +1,13 @@
 # Plan: `pysqlcipher3` → `sqlcipher3-wheels`
 
 Status: **planned, not started** (written 2026-10-17). Everything below marked
-*verified* was measured on xavi that day, against copies of the live
+*verified* was measured on the production host that day, against copies of the live
 `master.db`, in a throwaway environment under `/tmp/sqlc-eval` — the repo and
 the live database were not changed.
 
 ## Why
 
-On 2026-10-08 xavi moved to Ubuntu 26.04, which ships **Python 3.14 only**.
+On 2026-10-08 the production host moved to Ubuntu 26.04, which ships **Python 3.14 only**.
 rekordbox2plex stopped working without anyone noticing — the file-watcher that
 triggers it had separately gone deaf to `master.db`, so nothing ran to fail.
 Found 2026-10-17:
@@ -47,8 +47,8 @@ plan removes the reason for it.
 | `sqlcipher3-binary` | 0.6.0 (2025-12) | yes | static | superseded; same module name |
 
 - **It is what media-bridge already uses** against this same `master.db`, for
-  both reads and live writes (`quim:~/code/media-bridge/pyproject.toml`, with the
-  reasoning in a comment). One binding across the two projects that touch the
+  both reads and live writes (see its `pyproject.toml`, with the reasoning in
+  a comment). One binding across the two projects that touch the
   file.
 - **Statically linked** (*verified*: no `libsqlcipher` in `ldd` of the
   extension, no bundled `.libs`): immune to the soname bump that broke this.
@@ -151,7 +151,7 @@ poetry run python -c "from sqlcipher3 import dbapi2 as s; c = s.connect(':memory
 
 Keep the old 3.12 env until step 7 passes (`poetry env list`); then
 `poetry env remove <name>`. `uv python uninstall 3.12` only if nothing else on
-xavi uses it (see *Out of scope*).
+the host uses it.
 
 ### 6. Tests that exercise the binding
 
@@ -217,7 +217,7 @@ poetry run pip install --no-cache-dir --force-reinstall --no-deps \
 *Verified:* opening a WAL-mode database with `mode=ro` **creates** `-wal`
 (empty) and `-shm` (32 KB) beside it and leaves them after close — with every
 binding. `make_temp_db_copy` copies to `/tmp/tmpXXXX.db`;
-`delete_temp_db_copy` removes only the `.db`. On 2026-10-17 xavi's `/tmp` held
+`delete_temp_db_copy` removes only the `.db`. On 2026-10-17 the host's `/tmp` held
 9 orphaned pairs from that day's runs. Harmless in size, but wrong.
 
 Fix: open the temp copy with `?mode=ro&immutable=1` (*verified*: no sidecar
@@ -226,8 +226,8 @@ open), **and** have `delete_temp_db_copy` remove `-wal`/`-shm` siblings too.
 
 ### `REKORDBOX_COPY_DB_BEFORE_SYNC=false` would put files into the Resilio folder
 
-It is `true` on xavi, so this is latent. With `false`, the reader opens the
-**live** `/mnt/resilio/data/rekordbox/master.db` with `mode=ro`, which (above)
+It is `true` in production, so this is latent. With `false`, the reader opens the
+**live** `master.db` in the Resilio-synced Rekordbox folder with `mode=ro`, which (above)
 creates an empty `master.db-wal` and a `-shm` beside it. Resilio would sync
 them to every Mac running Rekordbox; the file-watcher now watches
 `master.db-wal` and would announce it; and media-bridge's Rekordbox writer
@@ -235,14 +235,6 @@ refuses to write while a `-wal` exists. Either remove the option (a copy of a
 ~40 MB file costs nothing), or make the live path use `immutable=1` — which is
 only honest if nothing writes the file meanwhile, and Resilio can. Removing it
 is the safer choice.
-
-## Out of scope, noticed on the way
-
-Four other poetry envs on xavi are dead the same way (python → the removed
-`/usr/bin/python3.12`): `civit-dl`, `kombo`, `kombo-api` (×2). Each needs
-`poetry env use python3.14 && poetry install`, and its own check for C
-extensions that no longer build. pipx tools (`poetry`, `uv`, `mitmproxy`,
-`cocoindex-code`) are fine — `pipx reinstall poetry` was run on 2026-10-17.
 
 ## Appendix: the probe
 
@@ -252,7 +244,7 @@ prints it, and only ever touches copies.
 ```python
 import os, shutil, hashlib, dotenv
 from sqlcipher3 import dbapi2 as sqlite          # or: from pysqlcipher3 import dbapi2 as sqlite
-dotenv.load_dotenv("/home/xavi/code/rekordbox2plex/.env")
+dotenv.load_dotenv("/path/to/rekordbox2plex/.env")
 key = os.environ["REKORDBOX_MASTERDB_PASSWORD"]
 live = os.environ.get("REKORDBOX_MASTERDB_PATH") or \
     os.environ["REKORDBOX_FOLDER_PATH"].rstrip("/") + "/master.db"
