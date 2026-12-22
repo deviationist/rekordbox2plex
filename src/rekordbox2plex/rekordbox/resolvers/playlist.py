@@ -1,5 +1,5 @@
 from ..RekordboxDB import RekordboxDB
-from typing import List, Literal
+from typing import List, Literal, Set, Tuple
 from ..data_types import Playlist, PlaylistTrack
 from ...plex.resolvers.library import plex_playlist_flattening_delimiter
 
@@ -55,9 +55,8 @@ def resolve_playlist_name(playlist: dict, playlist_lookup: dict) -> str:
     return plex_playlist_flattening_delimiter().join(reversed(name_parts))
 
 
-def get_all_playlists(
-    playlists_to_ignore: List[str] = [],
-) -> List[Playlist] | Literal[False]:
+def _read_playlists() -> List[Tuple[Playlist, int]]:
+    """Every live playlist and folder, with its flattened name and track count."""
     db = RekordboxDB()
     cursor = db.cursor
 
@@ -81,33 +80,36 @@ def get_all_playlists(
         p.ID
 """
     cursor.execute(query)
-    rows = cursor.fetchall()
-    if rows:
-        playlists = []
-        playlist_lookup = {}
+    rows = [dict(row) for row in cursor.fetchall()]
+    lookup = {int(row["PlaylistID"]): row for row in rows}
+    return [
+        (
+            Playlist(id=row["PlaylistID"], name=resolve_playlist_name(row, lookup)),
+            row["TrackCount"],
+        )
+        for row in rows
+    ]
 
-        for row in rows:
-            # Convert row to dict for easier handling
-            row_dict = dict(row)
-            playlist_lookup[int(row_dict["PlaylistID"])] = row_dict
 
-        for row in rows:
-            # Convert row to dict for easier handling
-            row_dict = dict(row)
+def _is_ignored(name: str, playlists_to_ignore: List[str]) -> bool:
+    return any(ignore in name for ignore in playlists_to_ignore)
 
-            flattened_name = resolve_playlist_name(row_dict, playlist_lookup)
 
-            ignore_playlist = any(
-                ignore in flattened_name for ignore in playlists_to_ignore
-            )
+def get_all_playlists(playlists_to_ignore: List[str] = []) -> List[Playlist]:
+    """The playlists to sync, by name: those with tracks that aren't ignored."""
+    playlists = [
+        playlist
+        for playlist, track_count in _read_playlists()
+        if track_count > 0 and not _is_ignored(playlist.name, playlists_to_ignore)
+    ]
+    playlists.sort(key=lambda x: x.name.lower())
+    return playlists
 
-            if row_dict["TrackCount"] > 0 and not ignore_playlist:
-                playlists.append(
-                    Playlist(id=row_dict["PlaylistID"], name=flattened_name)
-                )
 
-        # sort playlists by name
-        playlists.sort(key=lambda x: x.name.lower())
-
-        return playlists
-    return False
+def get_ignored_playlist_names(playlists_to_ignore: List[str]) -> Set[str]:
+    """Names of the Rekordbox playlists the ignore list leaves out of the sync."""
+    return {
+        playlist.name
+        for playlist, _ in _read_playlists()
+        if _is_ignored(playlist.name, playlists_to_ignore)
+    }

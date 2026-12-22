@@ -60,7 +60,7 @@ def make_sync(monkeypatch, dry_run, rb_tracks):
     sync.dry_run = dry_run
     sync.deleted = sync.created = sync.updated = 0
     monkeypatch.setattr(
-        sync, "resolve_plex_tracks_from_rb_playlist", lambda rb: list(rb_tracks)
+        sync, "resolve_plex_tracks_from_rb_playlist", lambda rb: (list(rb_tracks), 0)
     )
     return sync
 

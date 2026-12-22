@@ -1,10 +1,7 @@
-import dotenv
 from rekordbox2plex.mappers.TrackIdMapper import TrackIdMapper
 from rekordbox2plex.plex.data_types import PlexTrackWrapper
 from faker import Faker
 from factories.plex import generate_plex_track
-
-dotenv.load_dotenv()
 
 
 def test_track_mapper(faker: Faker):

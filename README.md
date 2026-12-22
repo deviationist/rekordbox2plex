@@ -119,13 +119,13 @@ cp .env.example .env
 | `REKORDBOX_MASTERDB_PATH` | string | – | Full path to your Rekordbox SQLite DB. |
 | `REKORDBOX_MASTERDB_PASSWORD` | string | `402fd...` | Password for decrypting the SQLite DB. |
 | `REKORDBOX_COPY_DB_BEFORE_SYNC` | bool | `true` | Copy `master.db` to a tempfile before syncing (recommended). |
-| `REKORDBOX_PLAYLISTS_TO_IGNORE` | string | – | Comma-separated list of playlist names to skip. |
+| `REKORDBOX_PLAYLISTS_TO_IGNORE` | string | – | Comma-separated **substrings**; a playlist whose flattened name contains any of them is not synced, and its Plex namesake is never deleted as orphaned. |
 | `REKORDBOX_FOLDER_PATHS_TO_IGNORE` | string | – | (`parity` only) Comma-separated **substrings**; a track whose Rekordbox `FolderPath` contains any of them is skipped on both sides (e.g. `Memes` matches `/Volumes/REKORDBOX/on-hold/Memes/x.mp3`). Same substring convention as `REKORDBOX_PLAYLISTS_TO_IGNORE`. |
 | `PLEX_URL` | string | – | Your Plex server URL (e.g., `http://localhost:32400`). |
 | `PLEX_TOKEN` | string | – | Your Plex API token. |
 | `PLEX_LIBRARY_NAME` | string | – | The Plex library that contains your music. |
 | `PLEX_PLAYLIST_FLATTENING_DELIMITER` | string | `/` | Delimiter for flattening nested Rekordbox playlists. |
-| `DELETE_ORPHANED_PLAYLISTS` | bool | `false` | Delete Plex playlists that don't exist in Rekordbox. |
+| `DELETE_ORPHANED_PLAYLISTS` | bool | `false` | Delete Plex playlists that don't exist in Rekordbox. Skipped when Rekordbox has no playlists to sync. |
 | `FOLDER_MAPPINGS_PATH` | string | – | Override the path to the folder-mapping JSON (default: `./folderMappings.json`). |
 | `PLEX_DB_PATH` | string | – | (`dates` only) Host path to `com.plexapp.plugins.library.db`. Needed for the write and the read-only cross-check. |
 | `PLEX_CONTAINER_NAME` | string | `plex` | (`dates` only) Docker container checked to be **stopped** before any write. |
@@ -344,7 +344,7 @@ Use `--show unmatched` (or `both`) to list the lossy files that **don't** yet ha
 * `--show matched|unmatched|both` — which lossy files to list: matched (default), not-yet-upgraded, or both.
 * `--lossy-exts <list>` / `--lossless-exts <list>` — override the source/target extensions (default `.mp3` / `.aiff,.aif`).
 * `--remove-name` — strip the AIFF `NAME` chunk instead of setting it to the copied title.
-* `--delete-lossy` — delete the lossy source after a fully successful copy.
+* `--delete-lossy` — delete the lossy source after a fully successful copy. With `--snapshot-dates`, a lossy file whose date could not be captured is kept.
 * `--refresh-plex` — after writing, trigger a partial Plex scan of the affected folders (needs `PLEX_MEDIA_PATH_MAP`).
 * `--mirror-version` — save ID3 as the source's major version instead of forcing v2.3.
 * `--ignore-case` — match basenames case-insensitively (default: exact match).
@@ -509,9 +509,23 @@ The DB password is `402fd482c38817c35ffa8ffb8c7d93143b749e7d315df7a81732a1ff4360
 
 ```bash
 poetry run pytest               # tests
+poetry run pytest --ignore=tests/integration   # the fast ones only
 poetry run ruff check .         # lint
 poetry run mypy .               # types
 poetry run black .              # format
+```
+
+### Integration tests
+
+`tests/integration/` runs the real program as a separate process, against libraries made for each test (`tests/factories/`): an encrypted `master.db`, a Plex database, small audio files, and local stand-ins for the Plex HTTP API and the `docker` command. No Plex, Rekordbox or Docker is needed (`sqlite3` and `lsof` are).
+
+Start the program only through the `cli` fixture. It clears the environment and turns off `.env` loading, so a test can't reach a real library. A test marked `xfail` describes a known bug; remove the marker with the fix.
+
+On macOS, building `pysqlcipher3` needs Homebrew's SQLCipher on the compiler's path:
+
+```bash
+brew install sqlcipher
+CPATH="$(brew --prefix sqlcipher)/include" LIBRARY_PATH="$(brew --prefix sqlcipher)/lib" poetry install
 ```
 
 ---

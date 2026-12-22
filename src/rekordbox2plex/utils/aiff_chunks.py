@@ -18,14 +18,19 @@ form type, hence we accept both.)
 
 import hashlib
 import os
-import shutil
 import struct
+import tempfile
 from typing import Iterator, Optional, Tuple
+
+from .backup import backup_file
 
 # FORM type tag (bytes 8:12). AIFF = uncompressed; AIFC = AIFF-C (may be
 # compressed, but often just little-endian/uncompressed PCM). We only touch the
 # NAME chunk, never COMM/SSND, so the compression type is irrelevant here.
 _FORM_TYPES = (b"AIFF", b"AIFC")
+
+# Suffix of the temp files edits are staged in, beside the original.
+TMP = ".r2p.tmp"
 
 
 def _iter_chunks(data: bytes) -> Iterator[Tuple[bytes, int, int, int]]:
@@ -63,6 +68,67 @@ def read_name(path: str) -> Optional[str]:
                 raw = f.read(size)
                 return raw.rstrip(b"\x00").decode("utf-8", "replace")
             f.seek(size + (size & 1), os.SEEK_CUR)  # skip data + pad
+    return None
+
+
+# AIFF-C compression types whose samples are stored at their full width, so the
+# SSND size can be checked against COMM. Plain AIFF is always uncompressed.
+_PCM_TYPES = (b"NONE", b"sowt", b"twos")
+
+
+def incomplete_reason(path: str) -> Optional[str]:
+    """Return why the file isn't a complete AIFF/AIFF-C, or None if it is.
+
+    Catches a partial download or sync: every chunk must lie within the file, and
+    the audio chunk must hold all the frames ``COMM`` declares. Reads headers
+    only, never the audio."""
+    file_size = os.path.getsize(path)
+    comm: Optional[bytes] = None
+    ssnd_size: Optional[int] = None
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"FORM" or head[8:12] not in _FORM_TYPES:
+            return "not an AIFF/AIFF-C file"
+        if struct.unpack(">I", head[4:8])[0] + 8 > file_size:
+            return "truncated (shorter than its header says)"
+        pos = 12
+        while pos + 8 <= file_size:
+            f.seek(pos)
+            header = f.read(8)
+            cid, size = header[:4], struct.unpack(">I", header[4:8])[0]
+            if pos + 8 + size > file_size:
+                return f"truncated (inside its {cid.decode('latin-1')!r} chunk)"
+            if cid == b"COMM":
+                comm = f.read(min(size, 22))
+            elif cid == b"SSND":
+                ssnd_size = size
+            pos += 8 + size + (size & 1)
+    if comm is None or len(comm) < 18:
+        return "no usable COMM chunk"
+    if ssnd_size is None:
+        return "no audio (SSND) chunk"
+    if head[8:12] == b"AIFF" or comm[18:22] in _PCM_TYPES:
+        channels, frames, bits = struct.unpack(">hIh", comm[:8])
+        # SSND data starts with an 8-byte offset/block-size header.
+        if ssnd_size - 8 < frames * channels * ((bits + 7) // 8):
+            return "truncated (audio shorter than its frame count)"
+    return None
+
+
+def audio_digest(path: str) -> Optional[str]:
+    """MD5 of the ``SSND`` chunk's data, or None if there is none."""
+    with open(path, "rb") as f:
+        f.seek(12)
+        while len(header := f.read(8)) == 8:
+            size = struct.unpack(">I", header[4:8])[0]
+            if header[:4] != b"SSND":
+                f.seek(size + (size & 1), os.SEEK_CUR)
+                continue
+            digest = hashlib.md5()
+            while size > 0 and (block := f.read(min(size, 1 << 20))):
+                digest.update(block)
+                size -= len(block)
+            return digest.hexdigest()
     return None
 
 
@@ -125,10 +191,12 @@ def rewrite_name(
     """Set the AIFF ``NAME`` chunk to ``new_value`` (or remove it when
     ``new_value`` is None), preserving audio + ID3, file owner and mode.
 
-    Backs the original up under ``backup_dir`` (mirroring its absolute path)
-    before writing. Validates that ``SSND`` bytes are byte-identical and the
+    Backs the original up under ``backup_dir`` (see ``backup_file``) before
+    writing. Refuses a blank ``new_value``, which would hide the file's title. Validates that ``SSND`` bytes are byte-identical and the
     ``ID3 `` chunk survives. Returns the previous NAME value (for logging).
     Raises ValueError on any integrity failure (the original is left intact)."""
+    if new_value is not None and not new_value.strip():
+        raise ValueError("refusing to set a blank NAME chunk")
     st = os.stat(path)
     with open(path, "rb") as f:
         data = f.read()
@@ -183,19 +251,29 @@ def rewrite_name(
     _validate(new_data, ssnd_md5_before, had_id3, new_value)
 
     if backup_dir:
-        dest = os.path.join(backup_dir, path.lstrip("/"))
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copy2(path, dest)
+        backup_file(path, backup_dir)
 
-    tmp = path + ".r2p.tmp"
-    with open(tmp, "wb") as f:
-        f.write(new_data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    # mkstemp: a new file with an unpredictable name, so a planted symlink can't
+    # redirect the write.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=TMP)
     try:
-        os.chown(path, st.st_uid, st.st_gid)
-    except (PermissionError, OSError):
-        pass
-    os.chmod(path, st.st_mode & 0o7777)
+        with os.fdopen(fd, "wb") as f:
+            f.write(new_data)
+            f.flush()
+            os.fsync(f.fileno())
+        replace_keeping_owner(tmp, path, st)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
     return old_name
+
+
+def replace_keeping_owner(tmp: str, path: str, st: os.stat_result) -> None:
+    """Atomically put ``tmp`` in ``path``'s place with ``st``'s owner and mode."""
+    try:
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError:
+        pass  # not permitted: the file keeps the running user as its owner
+    os.chmod(tmp, st.st_mode & 0o7777)
+    os.replace(tmp, path)

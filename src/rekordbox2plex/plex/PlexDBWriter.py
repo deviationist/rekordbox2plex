@@ -30,7 +30,11 @@ def apply_plan_docker(
     DB file's own uid:gid (`--user`) so it can write — some Docker setups don't
     give container-root a DAC bypass over host files, and the live Plex DB is
     typically owned by the Plex container's (non-root) UID. Plex must be stopped:
-    this opens the DB for writing."""
+    this opens the DB for writing.
+
+    ``.bail on`` makes the shell stop at the first error. Without it the shell
+    carries on to the script's COMMIT, so a failed write would be half applied;
+    with it the open transaction is rolled back when the shell exits."""
     db_dir = os.path.dirname(db_path)
     db_name = os.path.basename(db_path)
     st = os.stat(db_path)
@@ -48,7 +52,8 @@ def apply_plan_docker(
         image,
         f"/db/{db_name}",
     ]
-    return subprocess.run(cmd, input=plan_sql, capture_output=True, text=True)
+    script = ".bail on\n" + plan_sql
+    return subprocess.run(cmd, input=script, capture_output=True, text=True)
 
 
 def apply_plan_sqlite3(db_path: str, plan_sql: str) -> None:

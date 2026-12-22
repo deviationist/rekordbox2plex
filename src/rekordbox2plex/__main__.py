@@ -15,6 +15,7 @@ from .utils.confirm import confirm_destructive
 from .utils.helpers import parse_script_arguments
 from .utils.logger import init_logger, logger
 from .utils.paths import PROJECT_ROOT
+from .utils.snapshot_store import SnapshotUnreadable
 
 dotenv.load_dotenv(PROJECT_ROOT / ".env")
 
@@ -26,7 +27,13 @@ def main():
     config.set_args(args)
     init_logger(args)
     setup_db_connection()
+    try:
+        run_command()
+    except SnapshotUnreadable as e:
+        sys.exit(str(e))
 
+
+def run_command():
     if config.get_command() == "dates":
         DateAddedRestore().run()
         logger.info("[bold green]✔ Date-added sync finished!")

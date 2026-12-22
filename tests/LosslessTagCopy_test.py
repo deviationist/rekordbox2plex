@@ -182,7 +182,8 @@ def test_copy_pair_write_path_backs_up_aligns_name_and_deletes_lossy(tmp_path):
     pairs, _unmatched, _skipped = action.compute()
     assert len(pairs) == 1
     backup_dir = str(tmp_path / "backups")
-    action._copy_pair(pairs[0], backup_dir)
+    pristine = aiff.read_bytes()
+    action._copy_pair(pairs[0], backup_dir, delete_lossy=True)
 
     tags = AIFF(str(aiff)).tags
     assert str(tags["TIT2"].text[0]) == "Real Title"  # tags copied from the MP3
@@ -190,7 +191,8 @@ def test_copy_pair_write_path_backs_up_aligns_name_and_deletes_lossy(tmp_path):
     assert read_name(str(aiff)) == "Real Title"  # NAME chunk aligned to new title
     assert _ssnd_md5(aiff) == ssnd_before  # audio byte-identical
     assert not mp3.exists()  # lossy source deleted after success
-    assert (tmp_path / "backups" / str(aiff).lstrip("/")).exists()  # pristine backup
+    backup = tmp_path / "backups" / str(aiff).lstrip("/")
+    assert backup.read_bytes() == pristine
 
 
 def test_copy_pair_remove_name_strips_chunk_and_keeps_lossy(tmp_path):
@@ -200,7 +202,7 @@ def test_copy_pair_remove_name_strips_chunk_and_keeps_lossy(tmp_path):
 
     action = LosslessTagCopy()
     pairs, _u, _s = action.compute()
-    action._copy_pair(pairs[0], str(tmp_path / "backups"))
+    action._copy_pair(pairs[0], str(tmp_path / "backups"), delete_lossy=False)
 
     assert read_name(str(aiff)) is None  # NAME chunk stripped → Plex falls back to ID3
     assert str(AIFF(str(aiff)).tags["TIT2"].text[0]) == "New"
