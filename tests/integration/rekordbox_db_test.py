@@ -222,7 +222,12 @@ SELECT = "SELECT created_at, rb_local_usn FROM djmdContent ORDER BY ID"
 
 def test_a_write_updates_the_rows_and_the_counter(db, writer):
     result = writer.apply_date_updates([(1, CREATED), (2, STAMP)], "created_at")
-    assert result == {"applied": 1, "skipped": 1, "final_usn": START_USN + 1}
+    assert result == {
+        "applied": 1,
+        "skipped": 1,
+        "final_usn": START_USN + 1,
+        "checkpointed": True,
+    }
     assert db.query(SELECT) == [(CREATED, START_USN + 1), (STAMP, None)]
     assert writer.read_local_update_count() == START_USN + 1
 

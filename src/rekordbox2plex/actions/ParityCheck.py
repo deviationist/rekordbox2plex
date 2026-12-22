@@ -26,7 +26,8 @@ from ..rekordbox.resolvers.track import (
     is_ignored_rb_path,
     resolve_track_id_by_rb_path,
 )
-from ..utils.logger import console, logger
+from ..utils.failure import CommandFailed
+from ..utils.logger import console
 from ..utils.normalize import normalize
 from ..utils.progress_bar import progress_instance
 
@@ -84,8 +85,7 @@ class ParityCheck(ActionBase):
 
     def run(self) -> None:
         if not self.plex_db_path:
-            logger.error("[red]PLEX_DB_PATH is not set — the parity command needs it.")
-            return
+            raise CommandFailed("PLEX_DB_PATH is not set: the parity command needs it.")
         report = self.compute_report(get_only_rating_keys())
         self._render(report)
 

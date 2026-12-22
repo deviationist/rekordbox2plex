@@ -13,6 +13,8 @@ import os
 import subprocess
 from typing import List, Optional
 
+from .PlexDBWriter import DOCKER_RUN
+
 _TYPE_DIR = {8: "Artists", 9: "Albums"}
 
 
@@ -21,6 +23,27 @@ def metadata_dir_from_db_path(db_path: str) -> str:
     (``…/Plex Media Server/Plug-in Support/Databases/com.plexapp….db``)."""
     pms = os.path.dirname(os.path.dirname(os.path.dirname(db_path)))
     return os.path.join(pms, "Metadata")
+
+
+def database_is_a_copy(db_path: str, metadata_dir: str, scratch: bool) -> bool:
+    """Whether ``metadata_dir`` belongs to another database than ``db_path``, so
+    that deleting its files would hit a live library while editing a copy.
+
+    ``scratch``: the user says that the database is a scratch copy. Then the folder
+    must be the one next to it."""
+    folder = os.path.normpath(metadata_dir)
+    live = os.path.join(
+        os.path.dirname(folder),
+        "Plug-in Support",
+        "Databases",
+        "com.plexapp.plugins.library.db",
+    )
+    if os.path.exists(live) and not (
+        os.path.exists(db_path) and os.path.samefile(live, db_path)
+    ):
+        return True
+    own = metadata_dir_from_db_path(db_path)
+    return scratch and os.path.realpath(own) != os.path.realpath(folder)
 
 
 def bundle_posters_dir(
@@ -62,10 +85,7 @@ def delete_poster_files_docker(
     st = os.stat(metadata_dir)
     payload = "\0".join("/meta/" + os.path.relpath(p, metadata_dir) for p in abs_paths)
     cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "-i",
+        *DOCKER_RUN,
         "--user",
         f"{st.st_uid}:{st.st_gid}",
         "-v",

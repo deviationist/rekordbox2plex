@@ -141,4 +141,5 @@ def test_refresh_asks_plex_once_per_changed_album(cli, add, plex_server):
 
 def test_without_a_path_map_it_explains_what_is_missing(cli, library):
     del cli.env["PLEX_MEDIA_PATH_MAP"]
-    assert "PLEX_MEDIA_PATH_MAP is not set" in cli("aiff-titles").stdout
+    run = cli("aiff-titles")
+    assert run.returncode == 1 and "PLEX_MEDIA_PATH_MAP is not set" in run.stderr

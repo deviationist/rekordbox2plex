@@ -137,3 +137,31 @@ def test_paths_go_from_host_to_container_to_rekordbox(cli, rekordbox, music):
     rekordbox.add_track(2, "/Volumes/USB/a.aiff", created_at=NEW)
     cli(*APPLY, "--write", token="WRITE-RB-DATES")
     assert state(rekordbox)[0][1][:2] == ("2", OLD)
+
+
+def test_a_date_from_another_field_is_not_restored(cli, swapped):
+    cli.env["REKORDBOX_ADDED_AT_FIELD"] = "StockDate"
+    run = cli(*APPLY, "--write", token="WRITE-RB-DATES")
+    assert "captured from created_at" in run.stdout
+    assert state(swapped) == UNCHANGED
+    assert swapped.query("SELECT StockDate FROM djmdContent") == [(None,), (None,)]
+    assert len(snapshots(cli)) == 1
+
+
+def test_dates_that_did_not_reach_master_db_are_reported(cli, swapped):
+    """A reader that started before the write keeps SQLite from emptying the WAL."""
+    with swapped.connect() as con:
+        con.execute("BEGIN")
+        con.execute("SELECT count(*) FROM djmdContent").fetchone()
+        run = cli(*APPLY, "--write", "--allow-running", token="WRITE-RB-DATES")
+    assert run.returncode == 1
+    assert "only in master.db-wal" in run.stderr
+    assert len(snapshots(cli)) == 1
+
+
+def test_a_refused_write_exits_with_an_error(cli, swapped):
+    assert cli(*APPLY, "--write", token="no").returncode == 1
+    with swapped.connect() as con:
+        con.execute("SELECT count(*) FROM djmdContent").fetchone()
+        run = cli(*APPLY, "--write", "--ignore-wal", token="WRITE-RB-DATES")
+    assert run.returncode == 1 and "Refusing to write" in run.stderr

@@ -37,6 +37,7 @@ from ..utils.aiff_chunks import (
 )
 from ..utils.backup import backup_file
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.id3_tags import copy_id3_wholesale, read_id3_fields
 from ..utils.logger import console, logger
 from ..utils.media_paths import parse_media_path_map, resolve_container_path
@@ -93,13 +94,11 @@ class LosslessTagCopy(ActionBase):
 
     def run(self) -> None:
         if not self.root:
-            logger.error(
-                "[red]No music root set — pass --root <dir> or set MUSIC_ROOT."
+            raise CommandFailed(
+                "No music root set: pass --root <dir> or set MUSIC_ROOT."
             )
-            return
         if not os.path.isdir(self.root):
-            logger.error(f"[red]Music root is not a directory: {self.root}")
-            return
+            raise CommandFailed(f"Music root is not a directory: {self.root}")
         if should_write():
             self.apply()
         else:
@@ -298,8 +297,7 @@ class LosslessTagCopy(ActionBase):
             "WRITE-TAGS",
             title="Write Lossless Tags",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
 
         # Capture the Rekordbox Date Added BEFORE the copy loop, so a later
         # --delete-lossy can't remove the MP3 (and its filesystem pairing) before
@@ -339,6 +337,8 @@ class LosslessTagCopy(ActionBase):
 
         if ok:
             self._after_write(changed_dirs)
+        if failed:
+            raise CommandFailed(f"{len(failed)} of {n} file(s) failed.")
 
     def _snapshot_dates(self, pairs: List[Dict]) -> Set[str]:
         """Capture each pair's Rekordbox Date Added into the rb-dates sidecar

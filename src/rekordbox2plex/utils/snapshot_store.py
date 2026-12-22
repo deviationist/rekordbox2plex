@@ -17,6 +17,8 @@ import os
 import tempfile
 from typing import Dict, Iterable, Optional, TypedDict
 
+from .failure import CommandFailed
+
 
 class SnapshotEntry(TypedDict):
     lossy_path: str
@@ -29,7 +31,7 @@ class SnapshotEntry(TypedDict):
 SnapshotStore = Dict[str, SnapshotEntry]
 
 
-class SnapshotUnreadable(Exception):
+class SnapshotUnreadable(CommandFailed):
     """The sidecar exists but can't be used, so it must not be replaced."""
 
 

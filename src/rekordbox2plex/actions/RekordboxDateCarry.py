@@ -29,6 +29,7 @@ from ..rekordbox.resolvers.track import resolve_rb_id_by_host_path
 from ..utils import snapshot_store
 from ..utils.snapshot_store import SnapshotEntry, SnapshotStore
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.logger import console, logger
 from ..utils.media_paths import parse_media_path_map
 from ..utils.pairing import walk_pairs
@@ -37,6 +38,7 @@ from ..utils.rb_db_safety import (
     DBNotQuiescent,
     assert_db_quiescent,
     backup_rekordbox_db,
+    wal_state,
 )
 
 
@@ -76,11 +78,10 @@ class RekordboxDateCarry(ActionBase):
 
     def snapshot(self) -> None:
         if not self.root or not os.path.isdir(self.root):
-            logger.error(
-                "[red]snapshot needs a valid music root — pass --root <dir> or set "
+            raise CommandFailed(
+                "snapshot needs a valid music root: pass --root <dir> or set "
                 "MUSIC_ROOT."
             )
-            return
         pairs, _unmatched, _ambiguous = walk_pairs(
             self.root, self.lossy_exts, self.lossless_exts, self.ignore_case
         )
@@ -138,12 +139,24 @@ class RekordboxDateCarry(ActionBase):
         # Resolve each lossless path to its (re-added) Rekordbox row.
         planned: List[Tuple[str, SnapshotEntry, int, Optional[str]]] = []  # +rb_id,cur
         pending: List[Tuple[str, str]] = []  # not re-added yet (keep in store)
+        other_field: List[Tuple[str, str]] = []  # (keep in store)
         for lossless, entry in sorted(store.items()):
+            captured = entry.get("rb_field", self.field)
+            if captured != self.field:
+                # Its value would end up in another column than it came from.
+                other_field.append(
+                    (
+                        lossless,
+                        f"captured from {captured}, but REKORDBOX_ADDED_AT_FIELD is "
+                        f"now {self.field}; set it to {captured} to restore this one",
+                    )
+                )
+                continue
             rb_id = resolve_rb_id_by_host_path(lossless, self.path_map)
             if rb_id is None:
                 pending.append((lossless, "not in Rekordbox yet — re-add it first"))
                 continue
-            current = read_rb_added_at_raw(rb_id, entry.get("rb_field", self.field))
+            current = read_rb_added_at_raw(rb_id, self.field)
             planned.append((lossless, entry, rb_id, current))
 
         console.print(
@@ -152,6 +165,7 @@ class RekordboxDateCarry(ActionBase):
         )
         self._print_apply_table(planned)
         self._print_skipped(pending, noun="lossless file")
+        self._print_skipped(other_field, noun="date from another field")
 
         actionable = [p for p in planned if p[3] != p[1]["value"]]
         if not should_write():
@@ -224,8 +238,7 @@ class RekordboxDateCarry(ActionBase):
             "WRITE-RB-DATES",
             title="Write Rekordbox Dates",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
 
         # Quiescence guard (skippable only via --allow-running for scratch copies).
         try:
@@ -236,8 +249,7 @@ class RekordboxDateCarry(ActionBase):
                 allow_running=should_allow_running(),
             )
         except DBNotQuiescent as e:
-            logger.error(f"[red]Refusing to write — {e}")
-            return
+            raise CommandFailed(f"Refusing to write: {e}")
 
         backup_dir = get_rb_date_backup_dir() or str(
             PROJECT_ROOT / "rekordbox-db-backups"
@@ -250,17 +262,24 @@ class RekordboxDateCarry(ActionBase):
             with RekordboxDBWriter() as writer:
                 result = writer.apply_date_updates(rows, self.field)
         except Exception as e:  # noqa: BLE001
-            logger.error(
-                f"[red]Write failed: {e}\n"
-                f"[red]The database is unchanged on error; a backup is at {backup}."
+            raise CommandFailed(
+                f"Write failed: {e}\n"
+                f"The database is unchanged on error; a backup is at {backup}."
             )
-            return
 
         console.print(
             f"[bold green]✔ Restored {result['applied']} date(s) "
             f"({result['skipped']} already correct). "
             f"New localUpdateCount: {result['final_usn']}.[/bold green]"
         )
+        if not result["checkpointed"] and wal_state(db_path)[1] > 0:
+            raise CommandFailed(
+                "The dates are saved, but only in master.db-wal: another program has "
+                "the database open, so they could not be moved into master.db. Keep "
+                "Resilio paused, close that program, then open and close Rekordbox on "
+                "this computer until master.db-wal is gone or empty. The snapshot "
+                f"was kept, and a backup is at {backup}."
+            )
         self._maybe_prune(store, [p[0] for p in actionable])
         console.print(
             "\n[bold yellow]Keep Rekordbox closed on every workstation until "
