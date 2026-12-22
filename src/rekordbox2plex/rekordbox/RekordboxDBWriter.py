@@ -123,7 +123,8 @@ class RekordboxDBWriter:
         self, rows: Sequence[DateRow], field: Optional[str] = None
     ) -> dict:
         """Restore the dates for ``rows`` (skipping any already equal), bumping the
-        USN, committing, and truncating the WAL. Returns counts + the final USN."""
+        USN, committing, and truncating the WAL. Returns counts, the final USN and
+        whether the WAL could be truncated."""
         field = field or get_rb_added_at_field()
         assert self._conn is not None
         # Idempotent skip: drop rows already at the target value.
@@ -136,7 +137,12 @@ class RekordboxDBWriter:
                 to_write.append((rb_id, value))
 
         if not to_write:
-            return {"applied": 0, "skipped": skipped, "final_usn": None}
+            return {
+                "applied": 0,
+                "skipped": skipped,
+                "final_usn": None,
+                "checkpointed": True,
+            }
 
         start_usn = self.read_local_update_count()
         stmts, final_usn = build_date_updates(to_write, start_usn, rb_now(), field)
@@ -150,5 +156,14 @@ class RekordboxDBWriter:
             self._conn.rollback()
             raise
         # Fold the WAL into master.db so Resilio carries a single consistent file.
-        cur.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        return {"applied": len(to_write), "skipped": skipped, "final_usn": final_usn}
+        # Another open connection can block that, which SQLite only reports as a flag.
+        try:
+            busy = cur.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        except sqlite.Error:
+            busy = 1  # committed all the same, so this is not a failed write
+        return {
+            "applied": len(to_write),
+            "skipped": skipped,
+            "final_usn": final_usn,
+            "checkpointed": not busy,
+        }

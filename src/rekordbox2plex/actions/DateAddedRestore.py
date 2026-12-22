@@ -6,7 +6,6 @@ from rich.table import Table
 from ._ActionBase import ActionBase
 from ..config import (
     get_plan_file,
-    get_plex_container_name,
     get_plex_db_path,
     get_plex_docker_image,
     get_plex_sqlite_bin,
@@ -15,17 +14,16 @@ from ..config import (
     get_rb_added_at_field,
     get_validate_album,
     get_validate_track,
-    should_allow_running,
     should_include_albums,
     should_include_tracks,
     should_write,
 )
 from ..plex.PlexDBReader import read_library
+from ..plex.stopped import require_plex_stopped
 from ..plex.PlexDBWriter import (
     apply_plan_docker,
     apply_plan_sqlite3,
     build_plan_sql,
-    container_state,
     count_updates,
 )
 from ..plex.resolvers.library import get_music_library_name
@@ -42,6 +40,7 @@ from ..rekordbox.resolvers.track import (
     resolve_track_id_by_plex_path,
 )
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.logger import console, logger
 from ..utils.progress_bar import progress_instance
 
@@ -77,8 +76,7 @@ class DateAddedRestore(ActionBase):
 
     def run(self) -> None:
         if not self.plex_db_path:
-            logger.error("[red]PLEX_DB_PATH is not set — the dates command needs it.")
-            return
+            raise CommandFailed("PLEX_DB_PATH is not set: the dates command needs it.")
 
         validate_track = get_validate_track()
         validate_album = get_validate_album()
@@ -255,26 +253,7 @@ class DateAddedRestore(ActionBase):
             return
 
         # Constraint 3: verify Plex is stopped (never stop it ourselves).
-        container = get_plex_container_name()
-        state = container_state(container)
-        if state == "running" and not should_allow_running():
-            logger.error(
-                f"[red]Refusing to write: container '{container}' is running. "
-                f"Stop the Plex container first (e.g. `docker compose down` in "
-                f"your Plex stack directory), then re-run.[/red]\n"
-                f"[dim](or pass --allow-running only when targeting a scratch copy)[/dim]"
-            )
-            return
-        if state == "running" and should_allow_running():
-            console.print(
-                f"[bold red]⚠ Container '{container}' is RUNNING but --allow-running "
-                f"was passed (scratch-copy mode). Proceeding.[/bold red]"
-            )
-        elif state is None:
-            console.print(
-                f"[yellow]Could not verify container '{container}' state — "
-                f"ensure Plex is stopped.[/yellow]"
-            )
+        require_plex_stopped(self.plex_db_path)
 
         self._print_summary(plan, tracks, albums)
         self._print_samples(tracks, albums)
@@ -295,8 +274,7 @@ class DateAddedRestore(ActionBase):
             "WRITE-DATES",
             title="Write Date Added",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
 
         if mechanism == "sqlite3":
             apply_plan_sqlite3(self.plex_db_path, sql)
@@ -309,10 +287,9 @@ class DateAddedRestore(ActionBase):
             self.plex_db_path, sql, get_plex_docker_image(), get_plex_sqlite_bin()
         )
         if proc.returncode != 0:
-            logger.error(
-                f"[red]Plex SQLite write failed (exit {proc.returncode}):[/red]\n{proc.stderr}"
+            raise CommandFailed(
+                f"Plex SQLite write failed (exit {proc.returncode}):\n{proc.stderr}"
             )
-            return
         console.print(
             f"[bold green]✔ Applied {count_updates(sql)} UPDATEs via bundled Plex SQLite.[/bold green]"
         )
@@ -328,10 +305,9 @@ class DateAddedRestore(ActionBase):
         if not is_album:
             row = next((t for t in tracks if t["rk"] == rating_key), None)
             if row is None:
-                logger.error(
-                    f"[red]No track with id {rating_key} in the music library."
+                raise CommandFailed(
+                    f"No track with id {rating_key} in the music library."
                 )
-                return
             console.rule(f"[bold]TRACK  {row['title']} — id {rating_key}")
             console.print(f"file_path      : {row['file']}")
             console.print(f"rekordbox path : {convert_path_to_rekordbox(row['file'])}")
@@ -353,8 +329,7 @@ class DateAddedRestore(ActionBase):
 
         info = albums.get(rating_key)
         if info is None:
-            logger.error(f"[red]No album with id {rating_key} in the music library.")
-            return
+            raise CommandFailed(f"No album with id {rating_key} in the music library.")
         console.rule(f"[bold]ALBUM  {info['title']} — id {rating_key}")
         console.print(f"current added_at: {_fmt_epoch(info['added_at'])}")
         proposals: List[int] = []

@@ -1,6 +1,7 @@
 from ..RekordboxDB import RekordboxDB
 from typing import List, Literal, Set, Tuple
 from ..data_types import Playlist, PlaylistTrack
+from ...utils.logger import logger
 from ...plex.resolvers.library import plex_playlist_flattening_delimiter
 
 
@@ -99,6 +100,29 @@ def _is_ignored(name: str, playlists_to_ignore: List[str]) -> bool:
     return any(ignore in name for ignore in playlists_to_ignore)
 
 
+def _with_unique_names(playlists: List[Playlist]) -> List[Playlist]:
+    """Tell playlists with the same flattened name apart, as Plex finds them by name:
+    the oldest (lowest ID) keeps it, the next become "Name (2)", "Name (3)"..."""
+    taken = {playlist.name for playlist in playlists}
+    seen: Set[str] = set()
+    unique = []
+    for playlist in sorted(playlists, key=lambda p: int(p.id)):
+        name = playlist.name
+        if name in seen:
+            number = 2
+            while f"{name} ({number})" in taken:
+                number += 1
+            name = f"{name} ({number})"
+            taken.add(name)
+            logger.warning(
+                f'[yellow]More than one Rekordbox playlist is called "{playlist.name}" '
+                f'in Plex; syncing one of them as "{name}".'
+            )
+        seen.add(name)
+        unique.append(Playlist(id=playlist.id, name=name))
+    return unique
+
+
 def get_all_playlists(playlists_to_ignore: List[str] = []) -> List[Playlist]:
     """The playlists to sync, by name: those with tracks that aren't ignored."""
     playlists = [
@@ -106,6 +130,7 @@ def get_all_playlists(playlists_to_ignore: List[str] = []) -> List[Playlist]:
         for playlist, track_count in _read_playlists()
         if track_count > 0 and not _is_ignored(playlist.name, playlists_to_ignore)
     ]
+    playlists = _with_unique_names(playlists)
     playlists.sort(key=lambda x: x.name.lower())
     return playlists
 

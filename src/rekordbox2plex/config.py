@@ -4,6 +4,7 @@ import argparse
 from typing import Optional, List, Set
 from .utils.helpers import get_boolenv
 from .utils.paths import PROJECT_ROOT
+from .utils.failure import CommandFailed
 
 _args: argparse.Namespace | None = None
 
@@ -60,10 +61,16 @@ def get_only_rating_keys() -> Optional[Set[int]]:
     """Parse --only into a set of Plex ratingKeys, or None for the whole library.
     Accepts track and/or album ids (e.g. "17779,17776")."""
     raw = getattr(get_args(), "only", None)
-    if not raw:
+    if raw is None:
         return None
-    ids = {int(p.strip()) for p in raw.split(",") if p.strip()}
-    return ids or None
+    try:
+        ids = {int(p.strip()) for p in raw.split(",") if p.strip()}
+    except ValueError:
+        ids = set()
+    if not ids:
+        # Never fall back to the whole library: the user asked for a part of it.
+        raise CommandFailed(f"--only needs comma-separated ratingKeys, got {raw!r}.")
+    return ids
 
 
 def should_include_tracks() -> bool:

@@ -1,23 +1,11 @@
 import os
 import sqlite3
 import subprocess
-from typing import Optional
 
 
-def container_state(container_name: str) -> Optional[str]:
-    """Return the container's docker state ('running', 'exited', ...) or None
-    if docker is unavailable or the container does not exist."""
-    try:
-        proc = subprocess.run(
-            ["docker", "inspect", "-f", "{{.State.Status}}", container_name],
-            capture_output=True,
-            text=True,
-        )
-    except FileNotFoundError:
-        return None
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.strip() or None
+# Uses the image Plex itself runs from: never one fetched at write time, and with no
+# network access.
+DOCKER_RUN = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none"]
 
 
 def apply_plan_docker(
@@ -39,10 +27,7 @@ def apply_plan_docker(
     db_name = os.path.basename(db_path)
     st = os.stat(db_path)
     cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "-i",
+        *DOCKER_RUN,
         "--user",
         f"{st.st_uid}:{st.st_gid}",
         "-v",

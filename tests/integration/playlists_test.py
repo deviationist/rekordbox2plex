@@ -251,3 +251,26 @@ def test_changes_still_in_the_wal_are_seen(cli, library, plex_server):
         library.add_playlist(10, "Mix", [1])
         cli("playlists")
     assert plex_server.contents() == [("Mix", [101])]
+
+
+def test_playlists_with_the_same_name_do_not_overwrite_each_other(
+    cli, library, plex_server
+):
+    cli.env["DELETE_ORPHANED_PLAYLISTS"] = "true"
+    library.add_folder(10, "Sets")
+    library.add_playlist(13, "Mix", [3], parent=10)
+    library.add_playlist(12, "Mix", [2], parent=10)
+    library.add_playlist(11, "Sets/Mix", [1])
+    library.add_playlist(14, "Sets/Mix (2)", [4])
+    library.add_playlist(9, "Sets/Mix", [])
+    run = cli("playlists")
+    assert "More than one Rekordbox playlist" in run.stdout + run.stderr
+    assert plex_server.contents() == [
+        ("Sets/Mix", [101]),
+        ("Sets/Mix (2)", [104]),
+        ("Sets/Mix (3)", [102]),
+        ("Sets/Mix (4)", [103]),
+    ]
+    plex_server.writes.clear()
+    cli("playlists")
+    assert plex_server.writes == []

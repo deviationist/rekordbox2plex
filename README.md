@@ -130,7 +130,7 @@ cp .env.example .env
 | `PLEX_DB_PATH` | string | – | (`dates` only) Host path to `com.plexapp.plugins.library.db`. Needed for the write and the read-only cross-check. |
 | `PLEX_CONTAINER_NAME` | string | `plex` | (`dates` only) Docker container checked to be **stopped** before any write. |
 | `PLEX_SQLITE_MECHANISM` | string | `docker` | (`dates` only) `docker` = bundled "Plex SQLite" in the container image (**required for Plex** — runs as the DB file's owner). `sqlite3` = stock sqlite3; does **not** work on a real Plex schema (FTS-trigger tokenizer), kept only for non-Plex/advanced use. |
-| `PLEX_DOCKER_IMAGE` | string | `linuxserver/plex` | (`dates` only) Image providing the bundled Plex SQLite binary. |
+| `PLEX_DOCKER_IMAGE` | string | `linuxserver/plex` | (`dates` only) Image providing the bundled Plex SQLite binary. Must already be on the machine (it is, if Plex runs from it): it is never downloaded, and runs without network access. |
 | `PLEX_SQLITE_BIN` | string | `/usr/lib/plexmediaserver/Plex SQLite` | (`dates` only) Path to that binary inside the image. |
 | `REKORDBOX_ADDED_AT_FIELD` | string | `created_at` | (`dates` only) `djmdContent` column used as the source date. |
 | `REKORDBOX_TZ` | string | host local | (`dates` only) Timezone for interpreting *naive* Rekordbox timestamps. Ignored for offset-aware ones like `created_at`. |
@@ -212,7 +212,7 @@ Plex stores a track's/album's "Date Added" as `metadata_items.added_at`. There's
 
 * **Read-only by default.** `rekordbox2plex dates` (or `--dry-run`) resolves every Plex track to Rekordbox, computes the proposed `added_at` from `djmdContent.created_at`, and prints a summary + sample of the changes. It never touches the DB. **No SQL file is written** — the plan lives in memory. (Pass `--plan-file <path>` if you *want* a SQL dump to inspect.)
 * **Idempotent.** It only changes rows whose date actually differs, so re-running after adding new tracks in Rekordbox just tops up what changed.
-* **Writing is opt-in and guarded.** `--write` proceeds only when (1) you pass it explicitly, (2) the Plex container is stopped (verified via `docker inspect`), and (3) you type the confirmation token `WRITE-DATES`. The SQL is streamed to the bundled Plex SQLite over stdin — still no file on disk.
+* **Writing is opt-in and guarded.** `--write` proceeds only when (1) you pass it explicitly, (2) the Plex container is stopped or removed (verified via `docker`; if that can't be checked, nothing is written), and (3) you type the confirmation token `WRITE-DATES`. The SQL is streamed to the bundled Plex SQLite over stdin — still no file on disk.
 * **The DB backup is your job, not the tool's.** The script *checks* that Plex is stopped, but never stops Plex and never backs up the database for you.
 
 ### Workflow
@@ -477,7 +477,7 @@ As with `dates`, **stop Plex first** and back up the DB; the write is gated behi
 * `--write` — clear the posters (Plex must be stopped; requires the `CLEAR-IMAGES` token).
 * `--kind artist|album|both` — which uploaded posters to target (default `artist`).
 * `--only <ratingKeys>` — limit to specific ratingKeys.
-* `--keep-files` — clear only the DB selection; leave the on-disk image file.
+* `--keep-files` — clear only the DB selection; leave the on-disk image file. Always on when the image folder belongs to another database than `PLEX_DB_PATH`, i.e. when that is a copy.
 * `--allow-running` — bypass the Plex-stopped guard (scratch-copy testing only).
 
 ---

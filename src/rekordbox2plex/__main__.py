@@ -12,10 +12,10 @@ from .actions.RekordboxDateCarry import RekordboxDateCarry
 from .actions.ArtistImageSync import ArtistImageSync
 from .actions.ArtworkClear import ArtworkClear
 from .utils.confirm import confirm_destructive
+from .utils.failure import CommandFailed
 from .utils.helpers import parse_script_arguments
 from .utils.logger import init_logger, logger
 from .utils.paths import PROJECT_ROOT
-from .utils.snapshot_store import SnapshotUnreadable
 
 dotenv.load_dotenv(PROJECT_ROOT / ".env")
 
@@ -29,7 +29,7 @@ def main():
     setup_db_connection()
     try:
         run_command()
-    except SnapshotUnreadable as e:
+    except CommandFailed as e:
         sys.exit(str(e))
 
 

@@ -33,6 +33,7 @@ from ..config import (
 )
 from ..plex.resolvers.library import get_music_library
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.logger import console, logger
 
 
@@ -109,11 +110,10 @@ class ArtistImageSync(ActionBase):
 
     def run(self) -> None:
         if not self.providers:
-            logger.error(
-                "[red]No artist-image providers available — check "
+            raise CommandFailed(
+                "No artist-image providers available: check "
                 "PLEX_ARTIST_IMAGE_PROVIDERS / API keys."
             )
-            return
         order = ", ".join(p.name for p in self.providers)
         console.print(
             f"[dim]Art providers (in order): {order}  |  MBID: Plex match"
@@ -380,8 +380,7 @@ class ArtistImageSync(ActionBase):
             "WRITE-IMAGES",
             title="Write Artist Images",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
         ncollage = sum(1 for _, img in found if img.members)
         extra = f" ({ncollage} composited)" if ncollage else ""
         console.print(
@@ -417,3 +416,5 @@ class ArtistImageSync(ActionBase):
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
         console.print(f"[bold green]✔ Set posters on {ok}/{n} artist(s).[/bold green]")
+        if ok < n:
+            raise CommandFailed(f"{n - ok} of {n} poster(s) failed.")

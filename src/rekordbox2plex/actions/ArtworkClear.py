@@ -7,7 +7,6 @@ from ._ActionBase import ActionBase
 from ..config import (
     get_clear_kinds,
     get_only_rating_keys,
-    get_plex_container_name,
     get_plex_db_path,
     get_plex_docker_image,
     get_plex_metadata_path,
@@ -18,20 +17,22 @@ from ..config import (
     should_write,
 )
 from ..plex.PlexDBReader import read_upload_posters
+from ..plex.stopped import require_plex_stopped
 from ..plex.PlexDBWriter import (
     apply_plan_docker,
     apply_plan_sqlite3,
     build_clear_posters_sql,
-    container_state,
     count_updates,
 )
 from ..plex.poster_files import (
+    database_is_a_copy,
     delete_poster_files_docker,
     metadata_dir_from_db_path,
     poster_file_path,
 )
 from ..plex.resolvers.library import get_music_library_name
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.logger import console, logger
 
 _KIND = {8: "artist", 9: "album"}
@@ -70,8 +71,17 @@ class ArtworkClear(ActionBase):
 
     def run(self) -> None:
         if not self.plex_db_path:
-            logger.error("[red]PLEX_DB_PATH is not set — clear-art needs it.")
-            return
+            raise CommandFailed("PLEX_DB_PATH is not set: clear-art needs it.")
+        if not self.keep_files and self.metadata_dir:
+            if database_is_a_copy(
+                self.plex_db_path, self.metadata_dir, should_allow_running()
+            ):
+                self.keep_files = True
+                console.print(
+                    f"[yellow]Keeping all image files: {self.metadata_dir} does not "
+                    f"belong to the database {self.plex_db_path}, which looks like a "
+                    "copy.[/yellow]"
+                )
         if should_write():
             self.apply()
         else:
@@ -173,30 +183,6 @@ class ArtworkClear(ActionBase):
 
     # --- write ---------------------------------------------------------------
 
-    def _guard_stopped(self) -> bool:
-        """Mirror the dates write guard: never stop Plex ourselves."""
-        container = get_plex_container_name()
-        state = container_state(container)
-        if state == "running" and not should_allow_running():
-            logger.error(
-                f"[red]Refusing to write: container '{container}' is running. "
-                f"Stop the Plex container first (e.g. `docker compose down` in your "
-                f"Plex stack directory), then re-run.[/red]\n"
-                f"[dim](or pass --allow-running only when targeting a scratch copy)[/dim]"
-            )
-            return False
-        if state == "running" and should_allow_running():
-            console.print(
-                f"[bold red]⚠ Container '{container}' is RUNNING but --allow-running "
-                f"was passed (scratch-copy mode). Proceeding.[/bold red]"
-            )
-        elif state is None:
-            console.print(
-                f"[yellow]Could not verify container '{container}' state — "
-                f"ensure Plex is stopped.[/yellow]"
-            )
-        return True
-
     def apply(self) -> None:
         assert self.plex_db_path is not None
         rows = self._targets()
@@ -204,8 +190,7 @@ class ArtworkClear(ActionBase):
         if n == 0:
             logger.info("[green]Nothing to clear — no uploaded posters found.")
             return
-        if not self._guard_stopped():
-            return
+        require_plex_stopped(self.plex_db_path)
 
         self._table(rows)
         self._album_note()
@@ -232,8 +217,7 @@ class ArtworkClear(ActionBase):
             "CLEAR-IMAGES",
             title="Clear Artwork",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
 
         # 1) Clear the DB selection.
         sql = build_clear_posters_sql([r["id"] for r in rows])
@@ -248,11 +232,9 @@ class ArtworkClear(ActionBase):
                 self.plex_db_path, sql, get_plex_docker_image(), get_plex_sqlite_bin()
             )
             if proc.returncode != 0:
-                logger.error(
-                    f"[red]Plex SQLite write failed (exit {proc.returncode}):[/red]\n"
-                    f"{proc.stderr}"
+                raise CommandFailed(
+                    f"Plex SQLite write failed (exit {proc.returncode}):\n{proc.stderr}"
                 )
-                return
             console.print(
                 f"[bold green]✔ Cleared {count_updates(sql)} poster(s) "
                 f"via bundled Plex SQLite.[/bold green]"
@@ -277,11 +259,10 @@ class ArtworkClear(ActionBase):
             self.metadata_dir, paths, get_plex_docker_image()
         )
         if proc is not None and proc.returncode != 0:
-            logger.error(
-                f"[red]File deletion failed (exit {proc.returncode}):[/red]\n"
-                f"{proc.stderr}"
+            raise CommandFailed(
+                "The posters are cleared, but deleting their files failed "
+                f"(exit {proc.returncode}):\n{proc.stderr}"
             )
-            return
         remaining = sum(1 for p in paths if os.path.isfile(p))
         deleted = len(paths) - remaining
         console.print(
@@ -289,4 +270,4 @@ class ArtworkClear(ActionBase):
             f"from the Plex bundles.[/bold green]"
         )
         if remaining:
-            console.print(f"[yellow]{remaining} file(s) still present.[/yellow]")
+            raise CommandFailed(f"{remaining} image file(s) are still present.")

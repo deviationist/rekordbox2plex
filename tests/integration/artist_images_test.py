@@ -16,10 +16,10 @@ def run(cli, rekordbox, plex_server, web):
     """Runs the command with free, name-based providers unless told otherwise."""
     cli.env["PLEX_ARTIST_IMAGE_PROVIDERS"] = "theaudiodb,deezer"
 
-    def run(*args, token=TOKEN):
+    def run(*args, token=TOKEN, exit_code=0):
         result = cli("artist-images", *args, token=token)
-        assert result.returncode == 0, result.stderr
-        return result.stdout
+        assert result.returncode == exit_code, result.stderr
+        return result.stdout + result.stderr
 
     return run
 
@@ -49,7 +49,7 @@ def test_write_sets_missing_posters_only(run, plex_server, web):
 def test_write_needs_its_exact_token(run, plex_server, web, token):
     plex_server.add_artist(1, "Someone")
     web.deezer["Someone"] = web.add_image("a.png")
-    run("--write", token=token)
+    run("--write", token=token, exit_code=1)
     assert plex_server.writes == []
 
 
@@ -142,13 +142,14 @@ def test_one_refused_upload_does_not_stop_the_rest(run, plex_server, web):
         plex_server.add_artist(id, f"Artist{id}")
         web.deezer[f"Artist{id}"] = web.add_image(f"{id}.png")
     plex_server.refuse_posters_for = {1}
-    assert "Set posters on 1/2" in run("--write")
+    assert "Set posters on 1/2" in run("--write", exit_code=1)
     assert set(plex_server.posters) == {2}
 
 
 def test_without_a_usable_provider_nothing_happens(run, plex_server, web):
     plex_server.add_artist(1, "Someone")
-    out = run("--write", "--providers", "fanarttv,discogs,spotify,nonsense")
+    providers = "fanarttv,discogs,spotify,nonsense"
+    out = run("--write", "--providers", providers, exit_code=1)
     assert "No artist-image providers available" in out
     assert web.requests == plex_server.writes == []
 

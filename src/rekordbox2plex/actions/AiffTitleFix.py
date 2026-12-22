@@ -17,6 +17,7 @@ from ..plex.PlexDBReader import read_tracks_metadata
 from ..plex.resolvers.library import get_music_library_name
 from ..utils.aiff_chunks import read_id3_title, read_name, rewrite_name
 from ..utils.confirm import confirm_destructive
+from ..utils.failure import CommandFailed
 from ..utils.logger import console, logger
 from ..utils.media_paths import parse_media_path_map, resolve_host_path
 from ..utils.paths import PROJECT_ROOT
@@ -48,16 +49,14 @@ class AiffTitleFix(ActionBase):
 
     def run(self) -> None:
         if not self.plex_db_path:
-            logger.error(
-                "[red]PLEX_DB_PATH is not set — the aiff-titles command needs it."
+            raise CommandFailed(
+                "PLEX_DB_PATH is not set: the aiff-titles command needs it."
             )
-            return
         if not self.path_map:
-            logger.error(
-                "[red]PLEX_MEDIA_PATH_MAP is not set — it's required to locate the "
+            raise CommandFailed(
+                "PLEX_MEDIA_PATH_MAP is not set: it's required to locate the "
                 "audio files on disk (e.g. PLEX_MEDIA_PATH_MAP=/data/music=/srv/music)."
             )
-            return
         if should_write():
             self.apply()
         else:
@@ -191,8 +190,7 @@ class AiffTitleFix(ActionBase):
             "WRITE-TITLES",
             title="Write AIFF Titles",
         ):
-            logger.info("[yellow]Aborted — confirmation token did not match.")
-            return
+            raise CommandFailed("Aborted: the confirmation token did not match.")
 
         ok = 0
         failed: List[Tuple[Dict, str]] = []
@@ -214,6 +212,8 @@ class AiffTitleFix(ActionBase):
 
         if ok:
             self._after_write([d for d in diffs if d not in [f[0] for f in failed]])
+        if failed:
+            raise CommandFailed(f"{len(failed)} of {n} file(s) failed.")
 
     def _after_write(self, written: List[Dict]) -> None:
         if self.refresh:

@@ -125,3 +125,20 @@ def test_a_failure_leaves_the_original_and_the_mp3(cli, pair, music):
 
 def test_the_fixture_is_a_complete_file(pair):
     assert pair[1].read_bytes() == aiff_bytes("Stale")
+
+
+def test_plex_is_only_asked_to_scan_when_told_to(cli, pair, music, plex_server):
+    cli.env["PLEX_MEDIA_PATH_MAP"] = f"/data={music}"
+    run = cli("lossless-tags", "--write", token="WRITE-TAGS")
+    assert run.returncode == 0, run.stderr
+    assert "Plex won't reflect the changes" in run.stdout
+    assert "Queuing" not in run.stdout
+
+
+def test_a_failed_copy_exits_with_an_error(cli, pair):
+    mp3, aiff = pair
+    cli.env["TAG_BACKUP_DIR"] = str(mp3)  # a file, so nothing can be backed up
+    before = aiff.read_bytes()
+    run = cli(*DELETE, token="WRITE-TAGS")
+    assert run.returncode == 1 and "1 of 1 file(s) failed" in run.stderr
+    assert aiff.read_bytes() == before and mp3.exists()
