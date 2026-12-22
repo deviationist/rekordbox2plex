@@ -187,7 +187,10 @@ class FakePlexServer:
                 del self.playlists[int(id)]
             case ("DELETE", "playlists", id, "items", item):
                 playlist = self.playlists[int(id)]
-                playlist["items"] = [i for i in playlist["items"] if i[0] != int(item)]
+                left = [i for i in playlist["items"] if i[0] != int(item)]
+                if left == playlist["items"]:
+                    raise Refused  # that entry is already gone
+                playlist["items"] = left
             case _:
                 return None
         root.set("size", str(len(root)))

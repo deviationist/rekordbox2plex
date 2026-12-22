@@ -1,5 +1,7 @@
 import json
 
+import random
+
 import pytest
 
 
@@ -174,11 +176,41 @@ def test_an_existing_playlist_follows_the_rekordbox_order(
     assert plex_server.writes == []
 
 
-def test_a_repeated_track_keeps_both_places(cli, library, plex_server):
+@pytest.mark.parametrize(
+    "existing",
+    [
+        [101, 101, 102],  # only the order is wrong
+        [101, 102],  # one copy missing
+        [102],
+        [101, 102, 101, 101, 101],  # surplus copies
+        [103, 103, 103],  # a repeated track that doesn't belong
+    ],
+)
+def test_a_repeated_track_keeps_each_of_its_places(cli, library, plex_server, existing):
     library.add_playlist(10, "Mix", [1, 2, 1])
-    plex_server.add_playlist("Mix", [101, 101, 102])
+    plex_server.add_playlist("Mix", existing)
     cli("playlists")
     assert plex_server.contents() == [("Mix", [101, 102, 101])]
+    plex_server.writes.clear()
+    cli("playlists")
+    assert plex_server.writes == []
+
+
+def test_random_playlists_end_up_as_in_rekordbox(cli, library, plex_server):
+    pick = random.Random(7)
+    expected = []
+    for n in range(40):
+        tracks = pick.choices([1, 2, 3, 4], k=pick.randint(1, 8))
+        library.add_playlist(100 + n, f"Mix {n:02}", tracks)
+        plex_server.add_playlist(
+            f"Mix {n:02}", pick.choices([101, 102, 103, 104], k=pick.randint(1, 8))
+        )
+        expected.append((f"Mix {n:02}", [100 + t for t in tracks]))
+    cli("playlists")
+    assert plex_server.contents() == expected
+    plex_server.writes.clear()
+    cli("playlists")
+    assert plex_server.writes == []
 
 
 def test_dry_run_reports_a_reorder_without_doing_it(cli, library, plex_server):

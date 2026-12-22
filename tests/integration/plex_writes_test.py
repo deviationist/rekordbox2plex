@@ -37,6 +37,53 @@ def test_dates_needs_its_exact_token(cli, dated, token):
     assert dated.added_at() == BEFORE
 
 
+@pytest.mark.parametrize(
+    "args, changed",
+    [
+        (["--only", "11"], {11}),
+        (["--only", "10"], {10}),
+        (["--no-tracks"], {10}),
+        (["--no-albums"], {11, 12}),
+    ],
+)
+def test_dates_can_be_limited(cli, dated, args, changed):
+    cli("dates", "--write", *args, token="WRITE-DATES")
+    assert dated.added_at() == {
+        id: EPOCH if id in changed else 9 for id in (10, 11, 12)
+    }
+
+
+def test_an_album_gets_its_oldest_tracks_date(cli, rekordbox, dated):
+    rekordbox.add_track(
+        13, "/music/13.mp3", created_at="2026-01-01 00:00:00.000 +00:00"
+    )
+    dated.add_track(13, 10, "/music/13.mp3", added_at=9)
+    dated.add_track(14, 10, "/music/unknown.mp3", added_at=9)
+    cli("dates", "--write", token="WRITE-DATES")
+    assert dated.added_at() == {**AFTER, 13: 1767225600, 14: 9}
+
+
+def test_the_plan_file_holds_the_updates_and_applies_nothing(cli, dated):
+    plan = cli.root / "plan.sql"
+    cli("dates", "--plan-file", plan)
+    assert plan.read_text().count("UPDATE metadata_items") == 3
+    assert dated.added_at() == BEFORE
+
+
+def test_one_item_can_be_checked_without_writing(cli, dated):
+    for flag, id in (("--validate-track", 11), ("--validate-album", 10)):
+        run = cli("dates", flag, id, "--write", token="WRITE-DATES")
+        assert run.returncode == 0, run.stderr
+        assert str(EPOCH) in run.stdout
+    assert dated.added_at() == BEFORE
+
+
+def test_dates_through_plain_sqlite(cli, dated):
+    cli.env["PLEX_SQLITE_MECHANISM"] = "sqlite3"
+    cli("dates", "--write", token="WRITE-DATES")
+    assert dated.added_at() == AFTER
+
+
 def test_dates_refuses_while_plex_runs(cli, dated):
     cli.env["FAKE_DOCKER_STATE"] = "running"
     run = cli("dates", "--write", token="WRITE-DATES")

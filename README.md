@@ -519,7 +519,7 @@ poetry run black .              # format
 
 `tests/integration/` runs the real program as a separate process, against libraries made for each test (`tests/factories/`): an encrypted `master.db`, a Plex database, small audio files, and local stand-ins for the Plex HTTP API, the artist-image services and the `docker` command. No Plex, Rekordbox or Docker is needed (`sqlite3` and `lsof` are).
 
-Start the program only through the `cli` fixture. It clears the environment and turns off `.env` loading, so a test can't reach a real library, and it blocks the internet. A test marked `xfail` describes a known bug; remove the marker with the fix.
+Start the program only through the `cli` fixture. It clears the environment and turns off `.env` loading, so a test can't reach a real library, and it blocks the internet.
 
 The disposable `master.db` has only the tables and columns this tool uses. To run the same tests on Rekordbox's whole schema, point `REKORDBOX_TEST_SCHEMA` at a file with its `CREATE` statements (`.schema` output, or `crates/rbl-db/src/master_schema.sql` from [rbxport](https://github.com/chrisle/rbxport)):
 

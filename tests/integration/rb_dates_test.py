@@ -96,3 +96,44 @@ def test_the_write_reaches_master_db_with_another_connection_open(rekordbox):
             writer.apply_date_updates([(1, OLD)], "created_at")
         assert rekordbox.path.with_name("master.db-wal").stat().st_size == 0
     assert state(rekordbox)[0] == [("1", OLD, START_USN + 1)]
+
+
+def test_a_snapshot_dry_run_saves_nothing(cli, rekordbox, music):
+    write_aiff(music / "a.aiff")
+    rekordbox.add_track(1, write_mp3(music / "a.mp3"), created_at=OLD)
+    assert OLD in cli("rb-dates", "snapshot", "--dry-run").stdout
+    assert not (cli.root / "snapshots.json").exists()
+
+
+def test_a_later_snapshot_does_not_lose_the_first_date(cli, swapped):
+    cli("rb-dates", "snapshot")
+    assert [s["value"] for s in snapshots(cli).values()] == [OLD]
+
+
+def test_a_file_not_added_again_yet_waits_in_the_snapshot(cli, swapped, music):
+    write_aiff(music / "b.aiff")
+    swapped.add_track(3, write_mp3(music / "b.mp3"), created_at=OLD)
+    cli("rb-dates", "snapshot")
+    cli(*APPLY, "--write", token="WRITE-RB-DATES")
+    assert list(snapshots(cli)) == [str(music / "b.aiff")]
+    assert dict(r[:2] for r in state(swapped)[0]) == {"1": OLD, "2": OLD, "3": OLD}
+
+
+def test_applied_entries_can_be_kept_and_applying_again_is_harmless(cli, swapped):
+    cli(*APPLY, "--write", "--keep-applied", token="WRITE-RB-DATES")
+    after = state(swapped)
+    assert len(snapshots(cli)) == 1
+    cli(*APPLY, "--write", "--keep-applied", token="WRITE-RB-DATES")
+    assert state(swapped) == after
+
+
+def test_paths_go_from_host_to_container_to_rekordbox(cli, rekordbox, music):
+    cli.env["PLEX_MEDIA_PATH_MAP"] = f"/data={music}"
+    mappings = cli.root / "folderMappings.json"
+    mappings.write_text('{"/data": "/Volumes/USB"}')
+    write_mp3(music / "a.mp3"), write_aiff(music / "a.aiff")
+    rekordbox.add_track(1, "/Volumes/USB/a.mp3", created_at=OLD)
+    cli("rb-dates", "snapshot")
+    rekordbox.add_track(2, "/Volumes/USB/a.aiff", created_at=NEW)
+    cli(*APPLY, "--write", token="WRITE-RB-DATES")
+    assert state(rekordbox)[0][1][:2] == ("2", OLD)

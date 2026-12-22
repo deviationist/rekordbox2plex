@@ -198,20 +198,54 @@ def test_a_name_with_an_ampersand_is_tried_whole_first(run, plex_server, web):
     }
 
 
-# --- known bugs -----------------------------------------------------------------
-
-
-@pytest.mark.xfail(strict=True, reason="a failed lookup counts as 'no such artist'")
-def test_a_name_is_not_split_because_a_provider_failed(run, plex_server, web):
+@pytest.mark.parametrize("status", [429, 500])
+def test_a_name_is_not_split_because_a_provider_failed(run, plex_server, web, status):
     plex_server.add_artist(1, "Above & Beyond")
-    web.failing["www.theaudiodb.com"] = 429  # it would have known the whole name
+    web.failing["www.theaudiodb.com"] = status  # it might know the whole name
     web.deezer["Above"] = web.add_image("wrong.png")
+    assert "re-run may recover): 1" in run("--write", *SPLIT_ON_AND)
+    assert plex_server.posters == {}
+    web.failing.clear()
+    web.theaudiodb["Above & Beyond"] = right = web.add_image("right.png")
     run("--write", *SPLIT_ON_AND)
+    assert plex_server.posters == {1: right}
+
+
+def test_a_name_is_not_split_because_musicbrainz_failed(cli, run, plex_server, web):
+    cli.env["FANARTTV_API_KEY"] = "key"
+    plex_server.add_artist(1, "Above & Beyond")
+    web.failing["musicbrainz.org"] = 503
+    web.deezer["Above"] = web.add_image("wrong.png")
+    out = run("--write", "--providers", "fanarttv,deezer", *SPLIT_ON_AND)
+    assert "errors (re-run may recover): 1" in out
     assert plex_server.posters == {}
 
 
-@pytest.mark.xfail(strict=True, reason="urllib3's debug log includes the full URL")
-def test_debug_output_does_not_show_api_keys(cli, run, plex_server, web):
-    cli.env["FANARTTV_API_KEY"] = "planted-key"
+@pytest.mark.parametrize("mode", ["primary", "collage"])
+def test_a_failed_lookup_of_one_artist_gives_no_poster(
+    run, plex_server, web, pair, mode
+):
+    """Otherwise the second artist would stand in for the first."""
+    web.failing_searches[DEEZER] = {"Red": 429}
+    assert "rate-limited" in run("--write", "--collab-mode", mode)
+    assert plex_server.posters == {}
+
+
+def test_an_unknown_artist_in_a_list_is_left_out(run, plex_server, web, pair):
+    del web.deezer["Red"]
+    run("--write", "--collab-mode", "primary")
+    assert plex_server.posters == {1: f"https://{IMAGES}/blue.png"}
+
+
+@pytest.mark.parametrize("status", [200, 500])
+def test_debug_output_does_not_show_api_keys(cli, run, plex_server, web, status):
+    cli.env.update(FANARTTV_API_KEY="planted-one", THEAUDIODB_API_KEY="planted-two")
     plex_server.add_artist(1, "Someone", match=("Someone", "id", 100))
-    assert "planted-key" not in run("-vv", "--providers", "fanarttv")
+    for host in ("webservice.fanart.tv", "www.theaudiodb.com"):
+        web.failing[host] = status
+    out = run("-vv", "--providers", "fanarttv,theaudiodb")
+    assert {"webservice.fanart.tv", "www.theaudiodb.com"} <= {
+        h for _, h, _ in web.requests
+    }
+    assert "DEBUG" in out or "INFO" in out  # -vv was on
+    assert "planted" not in out

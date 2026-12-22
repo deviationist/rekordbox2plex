@@ -53,6 +53,7 @@ class FakeWeb:
         self.musicbrainz = {}  # name -> (MBID, score)
         self.images = {}  # path -> bytes
         self.failing = {}  # host -> HTTP status
+        self.failing_searches = {}  # host -> {search text: HTTP status}
         self.requests = []  # (method, host, query)
         self.unknown = []
         self._http = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -115,6 +116,9 @@ class FakeWeb:
                 args = {k: v[0] for k, v in parse_qs(url.query).items()}
                 fake.requests.append((self.command, host, args))
                 status, body = fake.failing.get(host, 200), b""
+                for text, code in fake.failing_searches.get(host, {}).items():
+                    if text in args.values():
+                        status = code
                 if status == 200:
                     answer = fake._answer(host, f"/{path}", args)
                     if answer is None:
