@@ -16,6 +16,7 @@ from rekordbox2plex.actions.PlaylistSync import PlaylistSync
 class FakeTrack:
     def __init__(self, rating_key):
         self.ratingKey = rating_key
+        self.playlistItemID = rating_key
 
 
 class FakePlexPlaylist:
@@ -32,6 +33,9 @@ class FakePlexPlaylist:
 
     def removeItems(self, items):
         self.calls.append(("removeItems", [t.ratingKey for t in items]))
+
+    def reload(self):
+        pass
 
     def delete(self):
         self.calls.append(("delete",))

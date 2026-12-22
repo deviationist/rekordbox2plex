@@ -113,6 +113,15 @@ class FakePlexServer:
             case ("GET", "playlists", id, "items"):
                 for item, key in self.playlists[int(id)]["items"]:
                     self._track(root, key, item)
+            case ("GET", "playlists", id):
+                self._playlist(root, int(id))
+            case ("PUT", "playlists", id, "items", item, "move"):
+                items = self.playlists[int(id)]["items"]
+                entry = next(i for i in items if i[0] == int(item))
+                items.remove(entry)
+                order = [i[0] for i in items]
+                at = order.index(int(args["after"])) + 1 if "after" in args else 0
+                items.insert(at, entry)
             case ("POST", "playlists"):
                 self._playlist(root, self.add_playlist(args["title"], added))
             case ("PUT", "playlists", id, "items"):

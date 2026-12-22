@@ -19,8 +19,12 @@ def get_playlist_tracks(playlist_id: int) -> List[PlaylistTrack] | Literal[False
     WHERE
         pl.PlaylistID = ?
         AND pl.rb_data_status = 0
+        AND pl.rb_local_deleted = 0
         AND c.rb_data_status = 0
+        AND c.rb_local_deleted = 0
         AND c.rb_file_id != 0
+    ORDER BY
+        pl.TrackNo
 """
     cursor.execute(query, (playlist_id,))
     rows = cursor.fetchall()

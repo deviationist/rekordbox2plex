@@ -118,7 +118,7 @@ cp .env.example .env
 | `REKORDBOX_FOLDER_PATH` | string | – | Folder containing your Rekordbox files. Used as a fallback to locate `master.db` if `REKORDBOX_MASTERDB_PATH` is unset. |
 | `REKORDBOX_MASTERDB_PATH` | string | – | Full path to your Rekordbox SQLite DB. |
 | `REKORDBOX_MASTERDB_PASSWORD` | string | `402fd...` | Password for decrypting the SQLite DB. |
-| `REKORDBOX_COPY_DB_BEFORE_SYNC` | bool | `true` | Copy `master.db` to a tempfile before syncing (recommended). |
+| `REKORDBOX_COPY_DB_BEFORE_SYNC` | bool | `true` | Copy `master.db`, with any changes still in its `-wal` file, to a temp folder before syncing (recommended). |
 | `REKORDBOX_PLAYLISTS_TO_IGNORE` | string | – | Comma-separated **substrings**; a playlist whose flattened name contains any of them is not synced, and its Plex namesake is never deleted as orphaned. |
 | `REKORDBOX_FOLDER_PATHS_TO_IGNORE` | string | – | (`parity` only) Comma-separated **substrings**; a track whose Rekordbox `FolderPath` contains any of them is skipped on both sides (e.g. `Memes` matches `/Volumes/REKORDBOX/on-hold/Memes/x.mp3`). Same substring convention as `REKORDBOX_PLAYLISTS_TO_IGNORE`. |
 | `PLEX_URL` | string | – | Your Plex server URL (e.g., `http://localhost:32400`). |
@@ -519,7 +519,7 @@ poetry run black .              # format
 
 `tests/integration/` runs the real program as a separate process, against libraries made for each test (`tests/factories/`): an encrypted `master.db`, a Plex database, small audio files, and local stand-ins for the Plex HTTP API and the `docker` command. No Plex, Rekordbox or Docker is needed (`sqlite3` and `lsof` are).
 
-Start the program only through the `cli` fixture. It clears the environment and turns off `.env` loading, so a test can't reach a real library. A test marked `xfail` describes a known bug; remove the marker with the fix.
+Start the program only through the `cli` fixture. It clears the environment and turns off `.env` loading, so a test can't reach a real library.
 
 On macOS, building `pysqlcipher3` needs Homebrew's SQLCipher on the compiler's path:
 

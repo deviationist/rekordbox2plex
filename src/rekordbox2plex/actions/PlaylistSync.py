@@ -9,12 +9,14 @@ from ..plex.repositories.PlaylistRepository import (
     PlaylistRepository as PlexPlaylistRepository,
 )
 from ..plex.data_types import Track, PlexPlaylist, PlexPlaylists
+from ..plex.resolvers.playlist import move_playlist_item
 from ..mappers.TrackIdMapper import TrackIdMapper
 from ..utils.progress_bar import progress_instance
 from ..utils.logger import logger
+from ..utils.reorder import plan_moves
 from ..utils.helpers import progress_count
 from ._ActionBase import ActionBase
-from typing import AbstractSet, List, Literal, Tuple
+from typing import AbstractSet, Dict, List, Literal, Tuple
 
 
 class PlaylistSync(ActionBase):
@@ -203,6 +205,30 @@ class PlaylistSync(ActionBase):
             return True
         return False
 
+    def reorder_playlist(
+        self, plex_playlist_items_from_rb: List[Track], plex_playlist: PlexPlaylist
+    ) -> bool:
+        """Put the playlist's tracks in Rekordbox order. Tracks that aren't in the
+        Rekordbox playlist (kept ones) are not moved."""
+        entries: Dict[int, List[int]] = {}
+        current = []
+        for item in self.resolve_playlist_tracks(plex_playlist):
+            entries.setdefault(item.ratingKey, []).append(item.playlistItemID)
+            current.append(item.playlistItemID)
+        # A repeated track takes its entries in turn; one Plex lacks is left out.
+        wanted = [
+            entries[track.ratingKey].pop(0)
+            for track in plex_playlist_items_from_rb
+            if entries.get(track.ratingKey)
+        ]
+        moves = plan_moves(current, wanted)
+        if moves:
+            logger.debug(f'Moving {len(moves)} track(s) in "{plex_playlist.title}"')
+        if not self.dry_run:
+            for item_id, after in moves:
+                move_playlist_item(plex_playlist, item_id, after)
+        return bool(moves)
+
     def exists_in_playlist(self, plex_item: Track, existing_items: List[Track]):
         return next(
             (pl for pl in existing_items if pl.ratingKey == plex_item.ratingKey),
@@ -239,7 +265,10 @@ class PlaylistSync(ActionBase):
             plex_playlist,
             unmatched,
         )
-        if did_add_items or did_remove_items:
+        if not self.dry_run and (did_add_items or did_remove_items):
+            plex_playlist.reload()  # plexapi caches the items
+        did_reorder = self.reorder_playlist(plex_playlist_items_from_rb, plex_playlist)
+        if did_add_items or did_remove_items or did_reorder:
             self.updated += 1
             return True
         return False

@@ -36,7 +36,7 @@ def wal_state(db_path: str) -> Tuple[bool, int]:
     return (wal_size > 0 or shm_present, wal_size)
 
 
-def _stat_signature(db_path: str) -> tuple:
+def stat_signature(db_path: str) -> tuple:
     """A (path, size, mtime_ns) tuple for the DB and its ``-wal`` — changes if
     anything writes to either between samples."""
     sig: List[tuple] = []
@@ -58,10 +58,10 @@ def probe_stable(
     """Require ``samples`` consecutive identical stat signatures, each separated by
     ``wait_seconds``. Any change ⇒ something (Resilio mid-sync, Rekordbox) is
     writing ⇒ not stable. ``sleep_func`` is injectable for tests."""
-    prev = _stat_signature(db_path)
+    prev = stat_signature(db_path)
     for _ in range(max(1, samples)):
         sleep_func(wait_seconds)
-        cur = _stat_signature(db_path)
+        cur = stat_signature(db_path)
         if cur != prev:
             return False
         prev = cur
