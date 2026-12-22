@@ -527,6 +527,12 @@ The disposable `master.db` has only the tables and columns this tool uses. To ru
 REKORDBOX_TEST_SCHEMA=/path/to/master_schema.sql poetry run pytest tests/integration
 ```
 
+`dates --write` and `clear-art --write` can also be tested with Plex's own SQLite on a real Plex database, for example after a Plex update. Those tests are skipped unless `PLEX_TEST_DB` points at one. They only read that file and work on a temporary copy, so Plex can keep running. They need Docker, with the Plex image already on the machine:
+
+```bash
+PLEX_TEST_DB="/path/to/com.plexapp.plugins.library.db" poetry run pytest tests/integration/real_plex_db_test.py
+```
+
 On macOS, building `pysqlcipher3` needs Homebrew's SQLCipher on the compiler's path:
 
 ```bash
