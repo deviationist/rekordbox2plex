@@ -18,6 +18,5 @@ class PlaylistWipe(ActionBase):
             logger.debug(f'[cyan]Deleting playlist "{plex_playlist.title}" from Plex')
             if not self.dry_run:
                 plex_playlist.delete()
-        logger.info(
-            f"[bold green]✔ Process complete! Deleted {len(plex_playlists)} playlists from Plex!"
-        )
+        did = "Would delete" if self.dry_run else "Process complete! Deleted"
+        logger.info(f"[bold green]✔ {did} {len(plex_playlists)} playlists from Plex!")

@@ -81,7 +81,10 @@ def run_command():
             logger.info("[yellow]Wipe aborted — confirmation token did not match.")
             sys.exit(1)
         PlaylistWipe().wipe()
-        logger.info("[bold green]✔ Wipe completed!")
+        done = "Wipe completed!"
     else:
         PlaylistSync().sync()
-        logger.info("[bold green]✔ Sync completed!")
+        done = "Sync completed!"
+    if config.is_dry_run():
+        done = "Dry run finished. Nothing was changed in Plex."
+    logger.info(f"[bold green]✔ {done}")
