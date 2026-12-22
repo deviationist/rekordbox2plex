@@ -1,8 +1,9 @@
 """Runs the real program, as a separate process, against synthetic libraries.
 
 ``cli`` is the only way a test starts it. The process gets a cleared environment:
-no ``.env``, no variables from the machine, its own home and temp folder. So a test
-can never reach a real Plex server or a real Rekordbox library."""
+no ``.env``, no variables from the machine, its own home and temp folder. Its web
+traffic goes to a proxy that isn't there, or to a local stand-in. So a test can never
+reach a real Plex server, a real Rekordbox library or the internet."""
 
 import os
 import subprocess
@@ -11,13 +12,21 @@ from pathlib import Path
 
 import pytest
 
+from factories.fake_web import FakeWeb
 from factories.plex_db import LIBRARY, PlexDatabase
 from factories.plex_server import FakePlexServer
 from factories.rekordbox import PASSWORD, RekordboxLibrary
 from rekordbox2plex import config
 
 FAKE_DOCKER = Path(__file__).parents[1] / "factories/fake_docker.py"
-MAIN = "from rekordbox2plex.__main__ import main; main()"
+TESTS = Path(__file__).parents[1]
+NO_PROXY_THERE = "http://127.0.0.1:9"
+MAIN = """
+from factories.fake_web import redirect_requests
+from rekordbox2plex.__main__ import main
+redirect_requests()
+main()
+"""
 
 
 class Cli:
@@ -34,7 +43,10 @@ class Cli:
         self.env = {
             "PYTHON_DOTENV_DISABLED": "1",
             # The same source the tests import, wherever that is.
-            "PYTHONPATH": str(Path(config.__file__).parents[1]),
+            "PYTHONPATH": f"{Path(config.__file__).parents[1]}:{TESTS}",
+            "http_proxy": NO_PROXY_THERE,
+            "https_proxy": NO_PROXY_THERE,
+            "no_proxy": "127.0.0.1",
             "HOME": str(root / "home"),
             "TMPDIR": str(root / "tmp"),
             "PATH": f"{root / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -95,6 +107,15 @@ def plex_server(cli):
     yield server
     server.close()
     assert server.unknown == []
+
+
+@pytest.fixture
+def web(cli):
+    web = FakeWeb()
+    cli.env["FAKE_WEB_URL"] = web.url
+    yield web
+    web.close()
+    assert web.unknown == []
 
 
 @pytest.fixture

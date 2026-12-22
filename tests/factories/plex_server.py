@@ -1,6 +1,6 @@
 """A local stand-in for the Plex HTTP API, for the real ``plexapi`` client.
 
-It keeps tracks and playlists in memory, applies playlist writes to them, and
+It keeps tracks, artists and playlists in memory, applies writes to them, and
 records every request that isn't a GET."""
 
 import threading
@@ -11,9 +11,21 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 from .plex_db import LIBRARY
 
 
+AGENT = "tv.plex.agents.music"
+
+
+class Refused(Exception):
+    """The server answers 500."""
+
+
 class FakePlexServer:
     def __init__(self):
         self.tracks = {}  # rating key -> file path
+        self.albums = {}  # track's rating key -> its album's; 1 unless given
+        self.artists = {}  # rating key -> {"title", "thumb", "match"}
+        self.posters = {}  # artist's rating key -> uploaded URL or image bytes
+        self.refuse_posters_for = set()
+        self.refreshed = []
         self.playlists = {}  # id -> {"title", "items": [(item id, rating key)]}
         self.writes = []
         self.unknown = []
@@ -42,6 +54,10 @@ class FakePlexServer:
         }
         return id
 
+    def add_artist(self, key, title, thumb=None, match=None):
+        """``match``: (name, MBID, score) of the agent's best candidate."""
+        self.artists[key] = {"title": title, "thumb": thumb, "match": match}
+
     def contents(self):
         """[(title, rating keys in order)], sorted by title."""
         return sorted(
@@ -59,7 +75,7 @@ class FakePlexServer:
             key=f"/library/metadata/{key}",
             title=f"Track {key}",
             originalTitle="Artist",
-            parentRatingKey="1",
+            parentRatingKey=str(self.albums.get(key, 1)),
             parentTitle="Album",
             grandparentRatingKey="2",
             grandparentTitle="Artist",
@@ -69,6 +85,23 @@ class FakePlexServer:
             el.set("playlistItemID", str(item))
         media = SubElement(el, "Media", id=str(key))
         SubElement(media, "Part", id=str(key), file=self.tracks[key])
+
+    def _directory(self, parent, type, key, title, thumb=None):
+        el = SubElement(
+            parent,
+            "Directory",
+            type=type,
+            ratingKey=str(key),
+            key=f"/library/metadata/{key}",
+            title=title,
+            librarySectionID="1",
+        )
+        if thumb:
+            el.set("thumb", thumb)
+
+    def _artist(self, parent, key):
+        artist = self.artists[key]
+        self._directory(parent, "artist", key, artist["title"], artist["thumb"])
 
     def _playlist(self, parent, id):
         playlist = self.playlists[id]
@@ -84,7 +117,7 @@ class FakePlexServer:
             leafCount=str(len(playlist["items"])),
         )
 
-    def handle(self, method, target):
+    def handle(self, method, target, body=b""):
         """Returns the response element, or None for an unknown request."""
         url = urlsplit(target)
         args = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -102,11 +135,35 @@ class FakePlexServer:
                 pass
             case ("GET", "library", "sections"):
                 SubElement(root, "Directory", key="1", type="artist", title=LIBRARY)
+            case ("GET", "system", "agents"):
+                SubElement(root, "Agent", identifier=AGENT, name="Plex Music")
+            case ("GET", "library", "sections", "1", "all") if args.get("type") == "8":
+                for key in self.artists:
+                    self._artist(root, key)
             case ("GET", "library", "sections", "1", "all"):
                 for key in self.tracks:
                     self._track(root, key)
             case ("GET", "library", "metadata", key):  # plexapi fills in details
-                self._track(root, int(key))
+                if int(key) in self.artists:
+                    self._artist(root, int(key))
+                elif int(key) in self.albums.values():
+                    self._directory(root, "album", key, f"Album {key}")
+                else:
+                    self._track(root, int(key))
+            case ("GET", "library", "metadata", key, "matches"):
+                if match := self.artists[int(key)]["match"]:
+                    name, mbid, score = match
+                    guid = f"mbid://{mbid}" if mbid else "plex://artist/1"
+                    SubElement(
+                        root, "SearchResult", guid=guid, name=name, score=str(score)
+                    )
+            case ("POST", "library", "metadata", key, "posters"):
+                if int(key) in self.refuse_posters_for:
+                    raise Refused
+                self.posters[int(key)] = args.get("url") or body
+                self.artists[int(key)]["thumb"] = f"/library/metadata/{key}/thumb/1"
+            case ("PUT", "library", "metadata", key, "refresh"):
+                self.refreshed.append(int(key))
             case ("GET", "playlists"):
                 for id in self.playlists:
                     self._playlist(root, id)
@@ -144,11 +201,18 @@ class FakePlexServer:
             def _respond(self):
                 if self.command != "GET":
                     fake.writes.append((self.command, self.path))
-                root = fake.handle(self.command, self.path)
-                if root is None:
-                    fake.unknown.append((self.command, self.path))
-                body = b"" if root is None else tostring(root)
-                self.send_response(404 if root is None else 200)
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                status, body = 200, b""
+                try:
+                    root = fake.handle(self.command, self.path, sent)
+                    if root is None:
+                        fake.unknown.append((self.command, self.path))
+                        status = 404
+                    else:
+                        body = tostring(root)
+                except Refused:
+                    status = 500
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
