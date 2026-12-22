@@ -2,11 +2,12 @@
 
 Needed by MBID-keyed providers (fanart.tv). MusicBrainz asks clients to send a
 descriptive User-Agent and to stay at ~1 request/second; we honour both. Results
-are cached per process and failures resolve to None."""
+are cached per process. A failed lookup also gives None, but its name is kept in
+``failed``, so that it isn't mistaken for an unknown artist."""
 
 import threading
 import time
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Set, Tuple
 
 import requests
 
@@ -22,6 +23,7 @@ class MusicBrainzResolver:
         # keyed by (name, min_score) so the same name can be resolved at different
         # confidence thresholds (e.g. stricter for split-collab pieces)
         self._cache: Dict[Tuple[str, int], Optional[str]] = {}
+        self.failed: Set[str] = set()
         self._last_request = 0.0
         # MusicBrainz requires ~1 req/s, so calls must be serialized even when
         # the action runs artists concurrently.
@@ -61,6 +63,7 @@ class MusicBrainzResolver:
                 if artists and int(artists[0].get("score", 0)) >= threshold:
                     mbid = artists[0].get("id")
             except (requests.RequestException, ValueError):
-                mbid = None
+                self.failed.add(artist_name)
+                return None
             self._cache[key] = mbid
             return mbid

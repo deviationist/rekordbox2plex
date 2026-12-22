@@ -22,3 +22,5 @@ def init_logger(args: argparse.Namespace) -> None:
         format="[%(levelname)s] %(message)s",
         handlers=[RichHandler(markup=True)],
     )
+    # Its debug lines hold full URLs, API keys included.
+    logging.getLogger("urllib3").setLevel(logging.INFO)

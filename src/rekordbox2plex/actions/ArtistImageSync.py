@@ -14,6 +14,7 @@ from ..artwork.mbid import PlexMbidResolver
 from ..artwork.musicbrainz import MusicBrainzResolver
 from ..artwork.placeholder import is_unusable_url
 from ..artwork.providers import ArtistImage
+from ..artwork.providers.base import ERROR, RATE_LIMITED, SKIPPED
 from ..artwork.registry import build_providers
 from ..config import (
     get_artist_image_limit,
@@ -43,6 +44,14 @@ def _fmt(value: Optional[str]) -> str:
 Attempt = Tuple[str, str, str]
 # (artist, chosen image or None, the per-step attempts that led there)
 Resolved = Tuple[Any, Optional[ArtistImage], List[Attempt]]
+
+
+class LookupFailed(Exception):
+    """No image, but a source couldn't be asked, so one may well exist."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(status)
+        self.status = status
 
 
 def _bucket(attempts: List[Attempt]) -> str:
@@ -157,28 +166,52 @@ class ArtistImageSync(ActionBase):
             if r.image:
                 return r.image, attempts
         # LAST RESORT — only now that the full string missed EVERY source: if it's
-        # a multi-artist collab string, split and resolve the pieces.
-        if self.collab_mode != "skip":
+        # a multi-artist collab string, split and resolve the pieces. A source that
+        # failed might know the full name, so then nothing is split; a re-run can.
+        failed = self._failure(name, [status for _, status, _ in attempts])
+        if self.collab_mode != "skip" and not failed:
             has_top = bool(split_collab(name, self.primary_seps))
             has_amb = bool(self.ambiguous_seps) and bool(
                 split_ambiguous(name, self.ambiguous_seps)
             )
             if has_top or has_amb:
-                img = self._resolve_collab(name, attempts)
+                try:
+                    img = self._resolve_collab(name, attempts)
+                except LookupFailed as e:
+                    attempts.append(("collab", e.status, "a member lookup failed"))
+                    img = None
                 if img:
                     return img, attempts
+        if failed and failed not in [status for _, status, _ in attempts]:
+            attempts.append(("musicbrainz", failed, "lookup failed"))
         return None, attempts
+
+    def _failure(self, name: str, statuses: List[str]) -> Optional[str]:
+        """Why these provider outcomes don't prove that no image exists, or None."""
+        for status in (RATE_LIMITED, ERROR):
+            if status in statuses:
+                return status
+        # A provider that needs an MBID was skipped because MusicBrainz failed.
+        if SKIPPED in statuses and self._mb and name in self._mb.failed:
+            return ERROR
+        return None
 
     def _resolve_member(
         self, name: str, min_score: Optional[int] = None
     ) -> Optional[ArtistImage]:
         """Resolve one collab member by name (no Plex artist object → MBID via
-        MusicBrainz at ``min_score``, then the same providers, name-verified)."""
+        MusicBrainz at ``min_score``, then the same providers, name-verified).
+        Raises LookupFailed when there is no image but a source failed: leaving the
+        member out would give the poster to the wrong artist."""
         mbid = self._mb.mbid_for(name, min_score=min_score) if self._mb else None
+        statuses = []
         for p in self.providers:
             r = p.find(name, mbid=mbid, accept_names=[name])
             if r.image and not is_unusable_url(r.image.url, source=p.name):
                 return r.image
+            statuses.append(r.status)
+        if failed := self._failure(name, statuses):
+            raise LookupFailed(failed)
         return None
 
     def _resolve_collab(
