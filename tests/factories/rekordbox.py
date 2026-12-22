@@ -85,13 +85,32 @@ class RekordboxLibrary:
     def query(self, sql, *params):
         return self._build().execute(sql, params).fetchall()
 
-    def add_track(self, id, path, title="Track", created_at=STAMP):
-        con = self._build()
-        con.execute(
-            "INSERT INTO djmdContent (ID, FolderPath, Title, rb_file_id, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (str(id), str(path), title, f"file-{id}", created_at, STAMP),
-        )
+    def add_track(self, id, path, title="Track", created_at=STAMP, **columns):
+        """``columns``: any other djmdContent column, by name."""
+        row = {
+            "ID": str(id),
+            "FolderPath": str(path),
+            "Title": title,
+            "rb_file_id": f"file-{id}",
+            "created_at": created_at,
+            "updated_at": STAMP,
+            **columns,
+        }
+        self._insert("djmdContent", row)
+
+    def add_artist(self, id, name):
+        stamps = {"created_at": STAMP, "updated_at": STAMP}
+        self._insert("djmdArtist", {"ID": str(id), "Name": name, **stamps})
+
+    def add_album(self, id, name, artist=None):
+        stamps = {"created_at": STAMP, "updated_at": STAMP}
+        row = {"ID": str(id), "Name": name, "AlbumArtistID": artist, **stamps}
+        self._insert("djmdAlbum", row)
+
+    def _insert(self, table, row):
+        marks = ", ".join("?" * len(row))
+        sql = f"INSERT INTO {table} ({', '.join(row)}) VALUES ({marks})"
+        self._build().execute(sql, tuple(row.values()))
 
     def add_folder(self, id, name, parent="root"):
         self.add_playlist(id, name, [], parent, attribute=1)

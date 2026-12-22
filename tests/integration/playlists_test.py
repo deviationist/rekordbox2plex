@@ -141,10 +141,9 @@ def test_wipe_needs_its_exact_token(cli, library, plex_server, token, left):
     assert run.returncode == (1 if left else 0)
 
 
-# --- known bugs: remove the marker with the fix ---------------------------------
+# --- order and state ------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="the track query has no ORDER BY TrackNo")
 def test_tracks_keep_their_rekordbox_order(cli, library, plex_server):
     library.add_playlist(10, "Mix", [])
     with library.connect() as con:
@@ -154,7 +153,42 @@ def test_tracks_keep_their_rekordbox_order(cli, library, plex_server):
     assert plex_server.contents() == [("Mix", [101, 102, 103])]
 
 
-@pytest.mark.xfail(strict=True, reason="the track query ignores rb_local_deleted")
+@pytest.mark.parametrize(
+    "existing, result",
+    [
+        ([103, 101, 104, 102], [101, 102, 103, 104]),  # reordered in Rekordbox
+        ([102, 103, 104], [101, 102, 103, 104]),  # track added at the top
+        ([104, 199, 103, 102, 101], [101, 102, 103, 104]),  # with a removal
+    ],
+)
+def test_an_existing_playlist_follows_the_rekordbox_order(
+    cli, library, plex_server, existing, result
+):
+    plex_server.tracks[199] = "/elsewhere/unknown.mp3"
+    library.add_playlist(10, "Mix", [1, 2, 3, 4])
+    plex_server.add_playlist("Mix", existing)
+    cli("playlists")
+    assert plex_server.contents() == [("Mix", result)]
+    plex_server.writes.clear()
+    cli("playlists")
+    assert plex_server.writes == []
+
+
+def test_a_repeated_track_keeps_both_places(cli, library, plex_server):
+    library.add_playlist(10, "Mix", [1, 2, 1])
+    plex_server.add_playlist("Mix", [101, 101, 102])
+    cli("playlists")
+    assert plex_server.contents() == [("Mix", [101, 102, 101])]
+
+
+def test_dry_run_reports_a_reorder_without_doing_it(cli, library, plex_server):
+    library.add_playlist(10, "Mix", [1, 2])
+    plex_server.add_playlist("Mix", [102, 101])
+    run = cli("playlists", "--dry-run", "-v")
+    assert "1 updated" in run.stdout + run.stderr
+    assert plex_server.writes == []
+
+
 def test_a_track_deleted_from_the_playlist_is_not_synced(cli, library, plex_server):
     library.add_playlist(10, "Mix", [1])
     with library.connect() as con:
@@ -163,7 +197,6 @@ def test_a_track_deleted_from_the_playlist_is_not_synced(cli, library, plex_serv
     assert plex_server.contents() == [("Mix", [101])]
 
 
-@pytest.mark.xfail(strict=True, reason="the temp copy leaves master.db-wal behind")
 def test_changes_still_in_the_wal_are_seen(cli, library, plex_server):
     with library.connect() as open_elsewhere:
         open_elsewhere.execute("SELECT count(*) FROM djmdPlaylist").fetchone()
