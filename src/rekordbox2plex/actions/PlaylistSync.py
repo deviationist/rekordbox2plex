@@ -42,8 +42,9 @@ class PlaylistSync(ActionBase):
                 f"[cyan]Found {len(rb_playlists)} playlists in Rekordbox, and {len(plex_playlists)} playlists in Plex, proceeding to sync them."
             )
             self.synchronize_playlists(rb_playlists, rb_playlists_count, plex_playlists)
+        would = "Would be" if self.dry_run else "Result:"
         logger.info(
-            f"[bold green]✔ Result: {self.deleted} deleted, {self.updated} updated, and {self.created} created."
+            f"[bold green]✔ {would} {self.deleted} deleted, {self.updated} updated, and {self.created} created."
         )
         if config.should_delete_orphaned_playlists():
             if rb_playlists_count == 0:
@@ -59,9 +60,10 @@ class PlaylistSync(ActionBase):
                     plex_playlists,
                     get_ignored_playlist_names(playlists_to_ignore),
                 )
-        logger.info(
-            "[bold green]✔ Process complete! Rekordbox and Plex playlists should now be in sync!"
-        )
+        if not self.dry_run:
+            logger.info(
+                "[bold green]✔ Process complete! Rekordbox and Plex playlists should now be in sync!"
+            )
 
     def synchronize_playlists(
         self,
@@ -112,9 +114,14 @@ class PlaylistSync(ActionBase):
                         progress.update(
                             task, advance=1
                         )  # Playlist not crated (most likely empty/no tracks inside)
+            outcome = (
+                "compared with Plex, nothing changed"
+                if self.dry_run
+                else "are synchronized with Plex!"
+            )
             progress.update(
                 task,
-                description=f"[bold green]({count_string}) ✔ Done! {rb_playlists_count} Rekordbox playlists are synchronized with Plex!",
+                description=f"[bold green]({count_string}) ✔ Done! {rb_playlists_count} Rekordbox playlists {outcome}",
             )
 
     def resolve_plex_tracks_from_rb_playlist(
@@ -276,13 +283,15 @@ class PlaylistSync(ActionBase):
         orphaned_playlists_count = len(orphaned_playlists)
         if orphaned_playlists_count > 0:
             logger.info(
-                f"[cyan]Found {orphaned_playlists_count} orphaned playlist(s), deleting..."
+                f"[cyan]Found {orphaned_playlists_count} orphaned playlist(s)"
+                + (", would delete them." if self.dry_run else ", deleting...")
             )
             for orphaned_playlist in orphaned_playlists:
                 logger.debug(f'Delete playlist "{orphaned_playlist.title}"')
                 if not self.dry_run:
                     orphaned_playlist.delete()
                 self.deleted += 1
-            logger.info(
-                f"[bold green]✔{orphaned_playlists_count} orphaned playlist(s) deleted!"
-            )
+            if not self.dry_run:
+                logger.info(
+                    f"[bold green]✔ {orphaned_playlists_count} orphaned playlist(s) deleted!"
+                )

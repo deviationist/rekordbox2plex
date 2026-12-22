@@ -213,6 +213,22 @@ def test_random_playlists_end_up_as_in_rekordbox(cli, library, plex_server):
     assert plex_server.writes == []
 
 
+CLAIMS = ("Result:", "in sync", "synchronized", "completed", "eleted!", "Deleted")
+
+
+@pytest.mark.parametrize("wipe", [[], ["--wipe"]], ids=["sync", "wipe"])
+def test_a_dry_run_never_says_it_changed_something(cli, library, plex_server, wipe):
+    cli.env["DELETE_ORPHANED_PLAYLISTS"] = "true"
+    library.add_playlist(10, "Mix", [1, 2])
+    plex_server.add_playlist("Mix", [102, 101])
+    plex_server.add_playlist("Orphan", [101])
+    out = cli("playlists", "--dry-run", "-v", *wipe).stdout
+    assert "Nothing was changed in Plex" in out
+    assert [claim for claim in CLAIMS if claim in out] == []
+    out = cli("playlists", "-v", *wipe, token="WIPE").stdout
+    assert "completed!" in out and "Nothing was changed" not in out
+
+
 def test_dry_run_reports_a_reorder_without_doing_it(cli, library, plex_server):
     library.add_playlist(10, "Mix", [1, 2])
     plex_server.add_playlist("Mix", [102, 101])
