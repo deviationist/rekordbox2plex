@@ -31,9 +31,6 @@ class FakePlexPlaylist:
     def addItems(self, items):
         self.calls.append(("addItems", [t.ratingKey for t in items]))
 
-    def removeItems(self, items):
-        self.calls.append(("removeItems", [t.ratingKey for t in items]))
-
     def reload(self):
         pass
 
@@ -59,6 +56,11 @@ def make_sync(monkeypatch, dry_run, rb_tracks):
     skipped, and the Rekordbox side of every playlist is `rb_tracks`."""
     monkeypatch.setattr(PlaylistSync, "__init__", lambda self: None)
     monkeypatch.setattr(playlist_sync_module, "PlexPlaylistRepository", FakeRepository)
+    monkeypatch.setattr(
+        playlist_sync_module,
+        "remove_playlist_item",
+        lambda playlist, id: playlist.calls.append(("remove", id)),
+    )
     FakeRepository.created = []
     sync = PlaylistSync()
     sync.dry_run = dry_run
@@ -95,7 +97,7 @@ def test_tracks_are_added_and_removed_only_for_real(monkeypatch, dry_run, writes
     sync = make_sync(monkeypatch, dry_run, rb_tracks=[FakeTrack(1), FakeTrack(3)])
     plex = FakePlexPlaylist("Jungle", items=[FakeTrack(1), FakeTrack(2)])
     assert sync.sync_playlist_tracks(FakeRbPlaylist("Jungle"), plex) is True
-    expected = [("addItems", [3]), ("removeItems", [2])] if writes else []
+    expected = [("addItems", [3]), ("remove", 2)] if writes else []
     assert plex.calls == expected
     assert sync.updated == 1
 

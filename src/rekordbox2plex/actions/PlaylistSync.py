@@ -9,13 +9,14 @@ from ..plex.repositories.PlaylistRepository import (
     PlaylistRepository as PlexPlaylistRepository,
 )
 from ..plex.data_types import Track, PlexPlaylist, PlexPlaylists
-from ..plex.resolvers.playlist import move_playlist_item
+from ..plex.resolvers.playlist import move_playlist_item, remove_playlist_item
 from ..mappers.TrackIdMapper import TrackIdMapper
 from ..utils.progress_bar import progress_instance
 from ..utils.logger import logger
 from ..utils.reorder import plan_moves
 from ..utils.helpers import progress_count
 from ._ActionBase import ActionBase
+from collections import Counter
 from typing import AbstractSet, Dict, List, Literal, Tuple
 
 
@@ -150,60 +151,46 @@ class PlaylistSync(ActionBase):
             return track_count
         return False
 
-    def add_items_to_playlist(
-        self,
-        plex_playlist_items_from_rb: List[Track],
-        plex_playlist_existing_items: List[Track],
-        plex_playlist: PlexPlaylist,
-    ) -> bool:
-        items_to_add = []
-        for plex_item in plex_playlist_items_from_rb:
-            in_playlist = self.exists_in_playlist(
-                plex_item, plex_playlist_existing_items
-            )
-            if not in_playlist:
-                items_to_add.append(plex_item)
-        if len(items_to_add) > 0:
-            if not self.dry_run:
-                plex_playlist.addItems(items_to_add)
-            return True
-        return False
-
-    def remove_items_from_playlist(
+    def compare_items(
         self,
         plex_playlist_items_from_rb: List[Track],
         plex_playlist_existing_items: List[Track],
         plex_playlist: PlexPlaylist,
         unmatched: int = 0,
-    ) -> bool:
-        """Remove what the Rekordbox playlist doesn't hold.
+    ) -> Tuple[List[Track], List[Track]]:
+        """What to add to the Plex playlist and which of its entries to remove, so
+        that it holds each track as often as the Rekordbox playlist does.
 
         While some of the playlist's Rekordbox tracks have no Plex match
         (``unmatched``), a Plex track without a Rekordbox match may well be one of
         them, e.g. after a wrong folder mapping. Such tracks are kept."""
-        items_to_remove = []
+        missing = Counter(track.ratingKey for track in plex_playlist_items_from_rb)
+        wanted = set(missing)
+        to_remove = []
         kept = 0
-        for plex_item in plex_playlist_existing_items:
-            in_playlist = self.exists_in_playlist(
-                plex_item, plex_playlist_items_from_rb
-            )
-            if in_playlist:
-                continue
-            if unmatched and not self.trackIdMapper.is_mapped(plex_item.ratingKey):
+        for item in plex_playlist_existing_items:
+            if missing[item.ratingKey] > 0:
+                missing[item.ratingKey] -= 1
+            elif (
+                unmatched
+                and item.ratingKey not in wanted
+                and not self.trackIdMapper.is_mapped(item.ratingKey)
+            ):
                 kept += 1
-                continue
-            items_to_remove.append(plex_item)
+            else:
+                to_remove.append(item)
+        to_add = []
+        for track in plex_playlist_items_from_rb:
+            if missing[track.ratingKey] > 0:
+                missing[track.ratingKey] -= 1
+                to_add.append(track)
         if kept:
             logger.warning(
                 f'[yellow]Playlist "{plex_playlist.title}": kept {kept} Plex track(s) '
                 f"with no Rekordbox match, since {unmatched} of its Rekordbox tracks "
                 "have no Plex match either. Check the folder mappings."
             )
-        if len(items_to_remove) > 0:
-            if not self.dry_run:
-                plex_playlist.removeItems(items_to_remove)
-            return True
-        return False
+        return to_add, to_remove
 
     def reorder_playlist(
         self, plex_playlist_items_from_rb: List[Track], plex_playlist: PlexPlaylist
@@ -229,12 +216,6 @@ class PlaylistSync(ActionBase):
                 move_playlist_item(plex_playlist, item_id, after)
         return bool(moves)
 
-    def exists_in_playlist(self, plex_item: Track, existing_items: List[Track]):
-        return next(
-            (pl for pl in existing_items if pl.ratingKey == plex_item.ratingKey),
-            None,
-        )
-
     def resolve_playlist_tracks(self, plex_playlist: PlexPlaylist) -> List[Track]:
         return plex_playlist.items()
 
@@ -256,19 +237,23 @@ class PlaylistSync(ActionBase):
                 plex_playlist.delete()
             self.deleted += 1
             return False
-        did_add_items = self.add_items_to_playlist(
-            plex_playlist_items_from_rb, plex_playlist_existing_items, plex_playlist
-        )
-        did_remove_items = self.remove_items_from_playlist(
+        to_add, to_remove = self.compare_items(
             plex_playlist_items_from_rb,
             plex_playlist_existing_items,
             plex_playlist,
             unmatched,
         )
-        if not self.dry_run and (did_add_items or did_remove_items):
-            plex_playlist.reload()  # plexapi caches the items
-        did_reorder = self.reorder_playlist(plex_playlist_items_from_rb, plex_playlist)
-        if did_add_items or did_remove_items or did_reorder:
+        if not self.dry_run:
+            if to_add:
+                plex_playlist.addItems(to_add)
+            for item in to_remove:
+                remove_playlist_item(plex_playlist, item.playlistItemID)
+            if plex_playlist_items_from_rb and (to_add or to_remove):
+                plex_playlist.reload()  # plexapi caches the items
+        did_reorder = bool(plex_playlist_items_from_rb) and self.reorder_playlist(
+            plex_playlist_items_from_rb, plex_playlist
+        )
+        if to_add or to_remove or did_reorder:
             self.updated += 1
             return True
         return False
