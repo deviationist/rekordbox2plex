@@ -1,5 +1,7 @@
 import os
+from collections import Counter
 import shutil
+import tempfile
 from typing import Dict, List, Optional, Set, Tuple
 
 from mutagen.id3 import ID3
@@ -25,7 +27,15 @@ from ..config import (
 )
 from ..rekordbox.date_snapshot import capture_dates
 from ..utils import snapshot_store
-from ..utils.aiff_chunks import rewrite_name
+from ..utils.aiff_chunks import (
+    TMP,
+    audio_digest,
+    incomplete_reason,
+    read_id3_title,
+    replace_keeping_owner,
+    rewrite_name,
+)
+from ..utils.backup import backup_file
 from ..utils.confirm import confirm_destructive
 from ..utils.id3_tags import copy_id3_wholesale, read_id3_fields
 from ..utils.logger import console, logger
@@ -123,8 +133,13 @@ class LosslessTagCopy(ActionBase):
             self.root, self.lossy_exts, self.lossless_exts, self.ignore_case
         )
         pairs: List[Dict] = []
+        # Symlinks can give one file several names; each would overwrite the last.
+        targets = Counter(os.path.realpath(lossless) for _, lossless in raw_pairs)
 
         for lossy, lossless in raw_pairs:
+            if targets[os.path.realpath(lossless)] > 1:
+                skipped.append((lossy, "several pairs share one lossless file"))
+                continue
             ext = os.path.splitext(lossless)[1].lower()
             if ext not in AIFF_EXTS:
                 skipped.append(
@@ -139,9 +154,18 @@ class LosslessTagCopy(ActionBase):
                 p, reason = unusable
                 skipped.append((lossy, f"{os.path.basename(p)}: {reason}"))
                 continue
+            incomplete = incomplete_reason(lossless)
+            if incomplete is not None:
+                skipped.append((lossy, f"{os.path.basename(lossless)}: {incomplete}"))
+                continue
             lossy_fields = read_id3_fields(lossy)
             if not lossy_fields:
                 skipped.append((lossy, "no ID3 tag in lossy source"))
+                continue
+            # The copy replaces the whole tag, so a source without a title would
+            # wipe a good one.
+            if not str(lossy_fields.get("title") or "").strip():
+                skipped.append((lossy, "no title in lossy source"))
                 continue
             lossless_fields = read_id3_fields(lossless)
             pairs.append(
@@ -280,8 +304,9 @@ class LosslessTagCopy(ActionBase):
         # Capture the Rekordbox Date Added BEFORE the copy loop, so a later
         # --delete-lossy can't remove the MP3 (and its filesystem pairing) before
         # we've snapshotted its date keyed by the lossless path.
+        keep_lossy: Set[str] = set()
         if self.snapshot_dates:
-            self._snapshot_dates(pairs)
+            keep_lossy = self._snapshot_dates(pairs)
 
         ok = 0
         deleted = 0
@@ -296,10 +321,11 @@ class LosslessTagCopy(ActionBase):
                     description=f'[cyan]Copying → "{os.path.basename(p["lossless"])}"...',
                 )
                 try:
-                    self._copy_pair(p, backup_dir)
+                    delete = self.delete_lossy and p["lossy"] not in keep_lossy
+                    self._copy_pair(p, backup_dir, delete)
                     ok += 1
                     changed_dirs.add(os.path.dirname(os.path.realpath(p["lossless"])))
-                    if self.delete_lossy:
+                    if delete:
                         deleted += 1
                 except Exception as e:  # noqa: BLE001 - report and continue
                     failed.append((p, str(e)))
@@ -314,9 +340,12 @@ class LosslessTagCopy(ActionBase):
         if ok:
             self._after_write(changed_dirs)
 
-    def _snapshot_dates(self, pairs: List[Dict]) -> None:
+    def _snapshot_dates(self, pairs: List[Dict]) -> Set[str]:
         """Capture each pair's Rekordbox Date Added into the rb-dates sidecar
-        (read-only RB access), keyed by the lossless path, for later restore."""
+        (read-only RB access), keyed by the lossless path, for later restore.
+
+        Returns the lossy files whose date was NOT captured. They must be kept:
+        once the file is gone, ``rb-dates snapshot`` can no longer pair it."""
         entries, skipped = capture_dates(
             [(p["lossy"], p["lossless"]) for p in pairs], self.path_map
         )
@@ -328,31 +357,61 @@ class LosslessTagCopy(ActionBase):
         console.print(
             f"[dim]Snapshotted {len(entries)} Rekordbox date(s) → "
             f"{self.snapshot_file}"
-            + (f"; {len(skipped)} not in Rekordbox" if skipped else "")
+            + (f"; {len(skipped)} not captured" if skipped else "")
             + "[/dim]"
         )
+        if skipped and self.delete_lossy:
+            console.print(
+                f"[yellow]Keeping {len(skipped)} lossy file(s) whose Date Added "
+                "was not captured:[/yellow]"
+            )
+            for path, reason in skipped:
+                console.print(f"  [yellow]{reason}[/yellow] — {path}")
+        return {path for path, _reason in skipped}
 
-    def _copy_pair(self, pair: Dict, backup_dir: str) -> None:
-        """Back up the pristine lossless original, copy the lossy ID3 onto it,
-        align the NAME chunk, then (optionally) delete the lossy source. The MP3
-        is only removed once every prior step has succeeded."""
+    def _copy_pair(self, pair: Dict, backup_dir: str, delete_lossy: bool) -> None:
+        """Copy the lossy ID3 onto the lossless file and align its NAME chunk, then
+        (optionally) delete the lossy source.
+
+        The edit happens on a temp copy that is checked before it replaces the
+        original, so a crash, a full disk or a bad result leaves the original
+        untouched, and the lossy file only goes once the result is known good."""
         lossy = pair["lossy"]
         aiff = os.path.realpath(pair["lossless"])
+        st = os.stat(aiff)
+        audio_before = audio_digest(aiff)
 
-        # 1. Pristine backup BEFORE any mutation (mutagen.save writes in place).
-        backup = os.path.join(backup_dir, aiff.lstrip("/"))
-        os.makedirs(os.path.dirname(backup), exist_ok=True)
-        shutil.copy2(aiff, backup)
+        backup_file(aiff, backup_dir)
 
-        # 2. Wholesale ID3 copy (leaves SSND/NAME chunks intact).
-        new_title = copy_id3_wholesale(lossy, aiff, v2_version=self._v2_version(lossy))
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(aiff), suffix=TMP)
+        os.close(fd)
+        try:
+            shutil.copy2(aiff, tmp)
+            title = copy_id3_wholesale(lossy, tmp, v2_version=self._v2_version(lossy))
+            # Align the native NAME chunk so Plex shows the new title (or strip it).
+            rewrite_name(tmp, None if self.remove_name else title, None)
+            self._verify(tmp, audio_before, title)
+            replace_keeping_owner(tmp, aiff, st)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
 
-        # 3. Align the native NAME chunk so Plex shows the new title (or strip it).
-        rewrite_name(aiff, None if self.remove_name else new_title, None)
-
-        # 4. Only now is it safe to remove the redundant lossy source.
-        if self.delete_lossy:
+        if delete_lossy:
             os.remove(lossy)
+
+    @staticmethod
+    def _verify(path: str, audio_before: Optional[str], title: str) -> None:
+        """Raise unless ``path`` is a complete AIFF with the same audio as before
+        and a readable copy of the new title."""
+        incomplete = incomplete_reason(path)
+        if incomplete is not None:
+            raise ValueError(f"tagged file is not usable: {incomplete}")
+        if audio_before is None or audio_digest(path) != audio_before:
+            raise ValueError("audio (SSND) changed while copying tags")
+        # v2.3 joins a multi-value title into one string, so compare its start.
+        if not (read_id3_title(path) or "").startswith(title):
+            raise ValueError("copied tags can't be read back")
 
     def _after_write(self, changed_dirs: Set[str]) -> None:
         if not self.refresh:

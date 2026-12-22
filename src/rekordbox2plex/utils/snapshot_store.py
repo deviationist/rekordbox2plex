@@ -29,17 +29,31 @@ class SnapshotEntry(TypedDict):
 SnapshotStore = Dict[str, SnapshotEntry]
 
 
+class SnapshotUnreadable(Exception):
+    """The sidecar exists but can't be used, so it must not be replaced."""
+
+
 def load(path: str) -> SnapshotStore:
-    """Load the sidecar, or return an empty store if it's missing/unreadable."""
-    if not os.path.isfile(path):
+    """Load the sidecar, or return an empty store if there is none yet.
+
+    Raises ``SnapshotUnreadable`` for a file that exists but can't be read or
+    parsed. Treating it as empty would let the next ``save`` overwrite dates that
+    exist nowhere else (their lossy files may already be gone)."""
+    if not os.path.lexists(path):
         return {}
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return {}
+    except (OSError, ValueError) as e:
+        raise SnapshotUnreadable(
+            f"Cannot read the date snapshot file {path}: {e}. It was left as it "
+            "is; repair it or move it away, then retry."
+        ) from e
     if not isinstance(data, dict):
-        return {}
+        raise SnapshotUnreadable(
+            f"The date snapshot file {path} is not a JSON object. It was left as "
+            "it is; repair it or move it away, then retry."
+        )
     return data
 
 

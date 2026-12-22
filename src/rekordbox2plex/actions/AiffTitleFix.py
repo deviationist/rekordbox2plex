@@ -98,7 +98,7 @@ class AiffTitleFix(ActionBase):
                 if name is None:
                     continue  # no NAME chunk → Plex already uses ID3; nothing to fix
                 tit2 = read_id3_title(host)
-                if tit2 is None:
+                if tit2 is None or not tit2.strip():
                     skipped.append((t, "no ID3 TIT2 in file"))
                     continue
                 if name != tit2:

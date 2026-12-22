@@ -84,7 +84,11 @@ def copy_id3_wholesale(src_path: str, dst_path: str, v2_version: int = 3) -> str
     tags.clear()  # wholesale: drop any stale ID3 already on the lossless file
     for frame in src.values():
         tags.add(frame)  # text frames + APIC artwork, keyed by HashKey
-    dst.save(v2_version=v2_version)  # surgical ID3-chunk write; mutagen downgrades
+    if v2_version == 3:
+        # mutagen holds tags as v2.4 and does not translate on save: without this
+        # a v2.3 tag gets v2.4-only frames (TDRC for the year, not TYER).
+        tags.update_to_v23()
+    dst.save(v2_version=v2_version)  # surgical ID3-chunk write
 
     tit2 = tags.get("TIT2")
     text: Optional[list] = getattr(tit2, "text", None)

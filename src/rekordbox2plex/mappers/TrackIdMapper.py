@@ -4,7 +4,7 @@ from ..rekordbox.resolvers.track import resolve_track_id
 from ..utils.progress_bar import progress_instance
 from ..utils.helpers import build_track_string, progress_count
 from ..utils.logger import logger
-from typing import Dict, Literal
+from typing import Dict, Literal, Set
 
 
 class TrackIdMapper:
@@ -20,11 +20,18 @@ class TrackIdMapper:
         if self._initialized:
             return
         self.rekordbox_index: Dict[int, PlexTrackWrapper] = {}
+        self._mapped_plex_ids: Set[int] = set()
         self._initialized = True
         self._all_mapped = False
 
     def map(self, plex_track: PlexTrackWrapper, rb_track_id: int) -> None:
         self.rekordbox_index[int(rb_track_id)] = plex_track
+        self._mapped_plex_ids.add(int(plex_track.id))
+
+    def is_mapped(self, plex_rating_key: int) -> bool:
+        """Whether this Plex track was matched to a Rekordbox track."""
+        self.ensure_mappings()
+        return int(plex_rating_key) in self._mapped_plex_ids
 
     def resolve_plex_track_by_rb(
         self, rekordbox_id: int

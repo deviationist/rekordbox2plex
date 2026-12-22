@@ -31,10 +31,11 @@ def walk_pairs(
 ) -> Tuple[List[Pair], List[str], List[Tuple[str, str]]]:
     """Walk ``root`` and return (pairs, unmatched, ambiguous).
 
-    pairs: (lossy, lossless) where exactly one lossless sibling matched.
+    pairs: (lossy, lossless) where exactly one of each matched.
     unmatched: lossy files with no lossless sibling (the upgrade backlog).
-    ambiguous: (lossy, reason) where more than one lossless sibling matched —
-    skipped rather than guessed."""
+    ambiguous: (lossy, reason) where more than one lossless sibling matched, or
+    several lossy files share one lossless sibling — skipped rather than guessed
+    (each would overwrite the other's tags)."""
     pairs: List[Pair] = []
     unmatched: List[str] = []
     ambiguous: List[Tuple[str, str]] = []
@@ -58,6 +59,9 @@ def walk_pairs(
                 elif len(losslesses) > 1:
                     names = ", ".join(os.path.basename(p) for p in losslesses)
                     ambiguous.append((lossy, f">1 lossless sibling ({names})"))
+                elif len(grp["lossy"]) > 1:
+                    names = ", ".join(os.path.basename(p) for p in grp["lossy"])
+                    ambiguous.append((lossy, f">1 lossy file for one target ({names})"))
                 else:
                     pairs.append((lossy, losslesses[0]))
 

@@ -1,5 +1,6 @@
 from ..rekordbox.resolvers.playlist import (
     get_all_playlists as get_all_playlists_from_rekordbox,
+    get_ignored_playlist_names,
     get_playlist_tracks,
 )
 from .. import config
@@ -13,7 +14,7 @@ from ..utils.progress_bar import progress_instance
 from ..utils.logger import logger
 from ..utils.helpers import progress_count
 from ._ActionBase import ActionBase
-from typing import List, Literal
+from typing import AbstractSet, List, Literal, Tuple
 
 
 class PlaylistSync(ActionBase):
@@ -30,7 +31,8 @@ class PlaylistSync(ActionBase):
         playlists_to_ignore = config.get_playlists_to_ignore()
         rb_playlists = get_all_playlists_from_rekordbox(playlists_to_ignore)
         plex_playlists = PlexPlaylistRepository().get_all_playlists()
-        if rb_playlists is False or (rb_playlists_count := len(rb_playlists)) == 0:
+        rb_playlists_count = len(rb_playlists)
+        if rb_playlists_count == 0:
             logger.info("[cyan]No playlists in Rekordbox.")
         else:
             logger.info(
@@ -41,7 +43,19 @@ class PlaylistSync(ActionBase):
             f"[bold green]✔ Result: {self.deleted} deleted, {self.updated} updated, and {self.created} created."
         )
         if config.should_delete_orphaned_playlists():
-            self.delete_orphaned_playlists(rb_playlists or [], plex_playlists)
+            if rb_playlists_count == 0:
+                # More likely a wrong, new or half-synced master.db than a library
+                # without playlists, and it would delete every Plex playlist.
+                logger.warning(
+                    "[yellow]No Rekordbox playlists to sync — not deleting any "
+                    "Plex playlists as orphaned."
+                )
+            else:
+                self.delete_orphaned_playlists(
+                    rb_playlists,
+                    plex_playlists,
+                    get_ignored_playlist_names(playlists_to_ignore),
+                )
         logger.info(
             "[bold green]✔ Process complete! Rekordbox and Plex playlists should now be in sync!"
         )
@@ -102,8 +116,11 @@ class PlaylistSync(ActionBase):
 
     def resolve_plex_tracks_from_rb_playlist(
         self, rb_playlist: RekordboxPlaylist
-    ) -> List[Track]:
+    ) -> Tuple[List[Track], int]:
+        """The playlist's Plex tracks, and how many of its Rekordbox tracks have
+        no Plex match."""
         plex_items: List[Track] = []
+        unmatched = 0
         rb_playlist_items = get_playlist_tracks(rb_playlist.id)
         if rb_playlist_items:
             for rb_playlist_item in rb_playlist_items:
@@ -112,10 +129,12 @@ class PlaylistSync(ActionBase):
                 )
                 if plex_item:
                     plex_items.append(plex_item.track_object)
-        return plex_items
+                else:
+                    unmatched += 1
+        return plex_items, unmatched
 
     def create_playlist(self, rb_playlist: RekordboxPlaylist) -> int | Literal[False]:
-        plex_items = self.resolve_plex_tracks_from_rb_playlist(rb_playlist)
+        plex_items, _ = self.resolve_plex_tracks_from_rb_playlist(rb_playlist)
         track_count = len(plex_items)
         if track_count > 0:
             self.created += 1
@@ -153,14 +172,31 @@ class PlaylistSync(ActionBase):
         plex_playlist_items_from_rb: List[Track],
         plex_playlist_existing_items: List[Track],
         plex_playlist: PlexPlaylist,
+        unmatched: int = 0,
     ) -> bool:
+        """Remove what the Rekordbox playlist doesn't hold.
+
+        While some of the playlist's Rekordbox tracks have no Plex match
+        (``unmatched``), a Plex track without a Rekordbox match may well be one of
+        them, e.g. after a wrong folder mapping. Such tracks are kept."""
         items_to_remove = []
+        kept = 0
         for plex_item in plex_playlist_existing_items:
             in_playlist = self.exists_in_playlist(
                 plex_item, plex_playlist_items_from_rb
             )
-            if not in_playlist:
-                items_to_remove.append(plex_item)
+            if in_playlist:
+                continue
+            if unmatched and not self.trackIdMapper.is_mapped(plex_item.ratingKey):
+                kept += 1
+                continue
+            items_to_remove.append(plex_item)
+        if kept:
+            logger.warning(
+                f'[yellow]Playlist "{plex_playlist.title}": kept {kept} Plex track(s) '
+                f"with no Rekordbox match, since {unmatched} of its Rekordbox tracks "
+                "have no Plex match either. Check the folder mappings."
+            )
         if len(items_to_remove) > 0:
             if not self.dry_run:
                 plex_playlist.removeItems(items_to_remove)
@@ -179,8 +215,8 @@ class PlaylistSync(ActionBase):
     def sync_playlist_tracks(
         self, rb_playlist, plex_playlist: PlexPlaylist
     ) -> str | bool:
-        plex_playlist_items_from_rb = self.resolve_plex_tracks_from_rb_playlist(
-            rb_playlist
+        plex_playlist_items_from_rb, unmatched = (
+            self.resolve_plex_tracks_from_rb_playlist(rb_playlist)
         )
         plex_playlist_existing_items = self.resolve_playlist_tracks(plex_playlist)
         if (
@@ -198,7 +234,10 @@ class PlaylistSync(ActionBase):
             plex_playlist_items_from_rb, plex_playlist_existing_items, plex_playlist
         )
         did_remove_items = self.remove_items_from_playlist(
-            plex_playlist_items_from_rb, plex_playlist_existing_items, plex_playlist
+            plex_playlist_items_from_rb,
+            plex_playlist_existing_items,
+            plex_playlist,
+            unmatched,
         )
         if did_add_items or did_remove_items:
             self.updated += 1
@@ -206,14 +245,19 @@ class PlaylistSync(ActionBase):
         return False
 
     def delete_orphaned_playlists(
-        self, rb_playlists: List[RekordboxPlaylist], plex_playlists: PlexPlaylists
+        self,
+        rb_playlists: List[RekordboxPlaylist],
+        plex_playlists: PlexPlaylists,
+        ignored_names: AbstractSet[str] = frozenset(),
     ):
+        """Delete the Plex playlists Rekordbox doesn't have. An ignored playlist is
+        in Rekordbox, just not synced, so its Plex namesake stays."""
         orphaned_playlists = []
         for plex_playlist in plex_playlists:
             playlist_exists_in_rb = next(
                 (pl for pl in rb_playlists if pl.name == plex_playlist.title), None
             )
-            if not playlist_exists_in_rb:
+            if not playlist_exists_in_rb and plex_playlist.title not in ignored_names:
                 orphaned_playlists.append(plex_playlist)
         orphaned_playlists_count = len(orphaned_playlists)
         if orphaned_playlists_count > 0:

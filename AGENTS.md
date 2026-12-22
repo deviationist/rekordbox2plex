@@ -66,7 +66,7 @@ poetry run rekordbox2plex clear-art [--kind artist|album|both] [--only <ratingKe
 poetry run rekordbox2plex clear-art --write        # Plex stopped; prompts CLEAR-IMAGES
 #   removes uploaded posters: clears DB user_thumb_url + deletes the on-disk bundle file (unless --keep-files)
 
-poetry run pytest          # tests
+poetry run pytest          # tests (tests/integration runs the real CLI; see README)
 poetry run ruff check .    # lint
 poetry run mypy .          # types
 poetry run black .         # format

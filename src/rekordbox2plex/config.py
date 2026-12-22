@@ -498,7 +498,10 @@ def get_playlists_to_ignore() -> List[str]:
     REKORDBOX_PLAYLISTS_TO_IGNORE = os.getenv("REKORDBOX_PLAYLISTS_TO_IGNORE")
     if not REKORDBOX_PLAYLISTS_TO_IGNORE:
         return []
-    return [item.strip() for item in REKORDBOX_PLAYLISTS_TO_IGNORE.split(",")]
+    # Drop empty items: "" is a substring of every name, so a trailing comma would
+    # ignore every playlist.
+    items = [item.strip() for item in REKORDBOX_PLAYLISTS_TO_IGNORE.split(",")]
+    return [item for item in items if item]
 
 
 def get_rb_folder_paths_to_ignore() -> List[str]:
