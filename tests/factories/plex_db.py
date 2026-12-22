@@ -44,19 +44,27 @@ class PlexDatabase:
         with self.connect() as con:
             return con.execute(sql, params).fetchall()
 
-    def _item(self, con, id, type, title, parent=None, added_at=0, thumb=""):
+    def _item(
+        self, con, id, type, title, parent=None, added_at=0, thumb="", artist=None
+    ):
         con.execute(
-            "INSERT INTO metadata_items VALUES (?, 1, ?, ?, ?, ?, NULL, ?, ?)",
-            (id, type, parent, f"local://{id}", title, thumb, added_at),
+            "INSERT INTO metadata_items VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)",
+            (id, type, parent, f"local://{id}", title, artist, thumb, added_at),
         )
 
-    def add_album(self, id, title="Album", added_at=0):
+    def add_artist(self, id, name):
         with self.connect() as con:
-            self._item(con, id, 9, title, added_at=added_at)
+            self._item(con, id, 8, name)
 
-    def add_track(self, id, album, file, title="Track", added_at=0):
+    def add_album(self, id, title="Album", added_at=0, artist=None):
+        """``artist``: the album artist's id."""
         with self.connect() as con:
-            self._item(con, id, 10, title, parent=album, added_at=added_at)
+            self._item(con, id, 9, title, parent=artist, added_at=added_at)
+
+    def add_track(self, id, album, file, title="Track", added_at=0, artist=None):
+        """``artist``: the track's own artist name, where it isn't the album's."""
+        with self.connect() as con:
+            self._item(con, id, 10, title, album, added_at, artist=artist)
             con.execute("INSERT INTO media_items VALUES (?, ?)", (id, id))
             con.execute("INSERT INTO media_parts VALUES (?, ?, ?)", (id, id, str(file)))
 

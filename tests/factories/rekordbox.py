@@ -5,6 +5,7 @@ column types: ids are text there, which matters because the tool looks them up a
 integers. Closed after each change, so by default there is no ``-wal`` file."""
 
 import contextlib
+import os
 from pathlib import Path
 
 from pysqlcipher3 import dbapi2 as sqlcipher
@@ -40,6 +41,12 @@ CREATE TABLE agentRegistry (
 """
 
 
+def schema() -> str:
+    """The columns this tool uses, or the whole schema in ``REKORDBOX_TEST_SCHEMA``."""
+    path = os.environ.get("REKORDBOX_TEST_SCHEMA")
+    return Path(path).read_text() if path else _SCHEMA
+
+
 class RekordboxLibrary:
     def __init__(self, path: Path):
         self.path = path
@@ -47,9 +54,10 @@ class RekordboxLibrary:
         path.parent.mkdir(parents=True, exist_ok=True)
         con = self._build()
         con.execute("PRAGMA journal_mode = WAL")
-        con.executescript(_SCHEMA)
+        con.executescript(schema())
         con.execute(
-            "INSERT INTO agentRegistry VALUES ('localUpdateCount', ?, ?, ?)",
+            "INSERT INTO agentRegistry (registry_id, int_1, created_at, "
+            "updated_at) VALUES ('localUpdateCount', ?, ?, ?)",
             (START_USN, STAMP, STAMP),
         )
 
